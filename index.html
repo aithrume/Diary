@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#3f5f8a">
+<title>나의 일기장</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside>
+    <div class="side-top">
+      <h1>나의 일기장</h1>
+      <button id="syncBtn">구글 연결</button>
+      <button id="menuBtn" aria-label="설정">⚙</button>
+    </div>
+    <span id="status" role="status"></span>
+    <div class="cal-nav">
+      <input type="month" id="monthPick" aria-label="연월로 이동">
+      <button id="today">오늘</button>
+    </div>
+    <div class="week"><span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span></div>
+    <div id="grid"></div>
+  </aside>
+  <div id="splitter" role="separator" aria-orientation="vertical" aria-label="달력 너비 조절" tabindex="0" title="끌어서 달력 크기 조절 (두 번 누르면 원래대로)"></div>
+
+  <main id="panel">
+    <div class="bar">
+      <button id="closeBtn" aria-label="달력으로">✕</button>
+      <h2 id="dateTitle"></h2>
+      <div id="readActions" class="row" hidden>
+        <button id="editBtn" class="primary">수정</button>
+        <button id="deleteBtn" class="danger">삭제</button>
+      </div>
+    </div>
+    <div class="content">
+      <div id="empty">
+        <p>아직 일기가 없어요.</p>
+        <button id="writeBtn" class="primary">＋ 일기 쓰기</button>
+      </div>
+
+      <article id="reader" hidden>
+        <h3 id="rTitle"></h3>
+        <p id="rText"></p>
+        <div id="rPhotos"></div>
+      </article>
+
+      <form id="editor" hidden>
+        <input id="eTitle" placeholder="제목 (선택)" maxlength="100">
+        <textarea id="eText" rows="14" placeholder="오늘 하루는 어땠나요?"></textarea>
+        <div id="ePhotos" class="photos"></div>
+        <label class="file">📷 사진 추가
+          <input type="file" id="photoInput" accept="image/*" multiple hidden>
+        </label>
+        <div class="row">
+          <button type="submit" class="primary" id="saveBtn">저장</button>
+          <button type="button" id="cancelBtn">취소</button>
+        </div>
+      </form>
+    </div>
+  </main>
+</div>
+
+<dialog id="settings">
+  <h2>설정</h2>
+  <label>구글 OAuth 클라이언트 ID
+    <input id="clientId" placeholder="xxxx.apps.googleusercontent.com">
+  </label>
+  <p class="hint">README.md의 3단계에서 발급합니다. 비워 두면 이 기기에만 저장돼요.</p>
+  <div class="row">
+    <button id="exportBtn">백업 내보내기</button>
+    <label class="file">백업 가져오기<input type="file" id="importInput" accept=".json" hidden></label>
+  </div>
+  <div class="row">
+    <button id="closeSettings" class="primary">닫기</button>
+    <button id="disconnectBtn">구글 연결 해제</button>
+  </div>
+</dialog>
+
+<dialog id="viewer"><img id="viewerImg" alt="첨부 사진"></dialog>
+
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

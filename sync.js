@@ -1,0 +1,176 @@
+// 구글 드라이브 동기화. 앱 전용 숨김 폴더(appDataFolder)만 접근합니다.
+const Sync = (() => {
+  const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  const API = 'https://www.googleapis.com/drive/v3/files';
+  const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+  const CONFLICT = '\n\n----- 다른 기기에서 쓴 내용 -----\n';
+  const ORPHAN_AGE = 30 * 24 * 3600 * 1000;
+
+  const clientId = () => (localStorage.getItem('clientId') || window.DIARY_CONFIG.clientId || '').trim();
+  const saved = () => JSON.parse(localStorage.getItem('token') || 'null');
+  const token = () => { const t = saved(); return t && t.expires > Date.now() ? t.value : null; };
+
+  const loadGoogle = () => new Promise((ok, fail) => {
+    if (window.google?.accounts) return ok();
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.onload = ok;
+    s.onerror = () => { s.remove(); fail(new Error('구글에 연결할 수 없어요')); };
+    document.head.append(s);
+  });
+
+  // 로그인 창은 버튼을 눌렀을 때만 띄울 수 있습니다.
+  async function signIn() {
+    await loadGoogle();
+    await new Promise((ok, fail) => {
+      google.accounts.oauth2.initTokenClient({
+        client_id: clientId(),
+        scope: SCOPE,
+        callback: r => {
+          if (r.error) return fail(new Error(r.error));
+          localStorage.setItem('token', JSON.stringify({
+            value: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000,
+          }));
+          ok();
+        },
+        error_callback: e => fail(new Error(e.type)),
+      }).requestAccessToken();
+    });
+  }
+
+  async function call(url, options = {}) {
+    const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: 'Bearer ' + token() } });
+    if (res.status === 401) { localStorage.removeItem('token'); throw new Error('다시 연결해 주세요'); }
+    if (!res.ok) throw new Error('드라이브 오류 ' + res.status);
+    return res;
+  }
+
+  async function list() {
+    const files = [];
+    let page = '';
+    do {
+      const q = new URLSearchParams({ spaces: 'appDataFolder', pageSize: '1000',
+        fields: 'nextPageToken,files(id,name,md5Checksum,createdTime)' });
+      if (page) q.set('pageToken', page);
+      const data = await (await call(`${API}?${q}`)).json();
+      files.push(...data.files);
+      page = data.nextPageToken || '';
+    } while (page);
+    return files;
+  }
+
+  async function upload(name, blob, id) {
+    const meta = id ? {} : { name, parents: ['appDataFolder'] };
+    const body = new FormData();
+    body.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
+    body.append('file', blob);
+    const url = `${UPLOAD}${id ? '/' + id : ''}?uploadType=multipart&fields=id,md5Checksum`;
+    return (await call(url, { method: id ? 'PATCH' : 'POST', body })).json();
+  }
+
+  const download = id => call(`${API}/${id}?alt=media`);
+  const remove = id => call(`${API}/${id}`, { method: 'DELETE' });
+  const content = e => ({ date: e.date, title: e.title, text: e.text, photos: e.photos, deleted: !!e.deleted, updatedAt: e.updatedAt });
+  const same = (a, b) => a.deleted === b.deleted && a.title === b.title && a.text === b.text && a.photos.join() === b.photos.join();
+
+  // 두 기기에서 같은 날짜를 고쳤을 때: 어느 쪽 글도 버리지 않고 합칩니다.
+  function merge(a, b) {
+    if (a.deleted) return b;
+    if (b.deleted) return a;
+    if (same(a, b)) return a;
+    const text = a.text === b.text || a.text.includes(b.text) ? a.text
+      : b.text.includes(a.text) ? b.text : a.text + CONFLICT + b.text;
+    const title = [...new Set([a.title, b.title].filter(Boolean))].join(' / ');
+    return { date: a.date, title, text, deleted: false,
+      photos: [...new Set([...a.photos, ...b.photos])], updatedAt: Math.max(a.updatedAt, b.updatedAt) };
+  }
+
+  async function syncAll() {
+    const files = await list();
+    const byName = new Map();
+    for (const f of files) byName.set(f.name, [...(byName.get(f.name) || []), f]);
+
+    // 1) 새 사진 올리기 (일기보다 먼저 올려야 다른 기기에서 빈칸이 안 생깁니다)
+    const used = new Set((await DB.all('entries')).filter(e => !e.deleted).flatMap(e => e.photos));
+    for (const p of await DB.all('photos')) {
+      const name = `photo-${p.id}.jpg`;
+      if (used.has(p.id) && !byName.has(name)) byName.set(name, [await upload(name, p.blob)]);
+    }
+
+    // 2) 일기 맞추기
+    const local = new Map((await DB.all('entries')).map(e => [e.date, e]));
+    const dates = new Set(local.keys());
+    for (const name of byName.keys()) {
+      const m = name.match(/^entry-(\d{4}-\d{2}-\d{2})\.json$/);
+      if (m) dates.add(m[1]);
+    }
+
+    for (const date of dates) {
+      const name = `entry-${date}.json`;
+      const [file, ...extra] = (byName.get(name) || []).sort((a, b) => a.id.localeCompare(b.id));
+      const mine = local.get(date);
+      const remoteChanged = file && (!mine || mine.hash !== file.md5Checksum || extra.length);
+      if (!remoteChanged && !mine?.dirty && file) continue;
+
+      let result = mine && content(mine);
+      let push = !file || !!mine?.dirty;
+      if (remoteChanged) {
+        let remote = await (await download(file.id)).json();
+        for (const f of extra) remote = merge(remote, await (await download(f.id)).json());
+        if (mine?.dirty) { result = merge(result, remote); push = !same(result, remote) || extra.length > 0; }
+        else { result = remote; push = extra.length > 0; }
+      }
+
+      let id = file?.id, hash = file?.md5Checksum;
+      if (push) {
+        const out = await upload(name, new Blob([JSON.stringify(result)], { type: 'application/json' }), id);
+        hash = out.md5Checksum;
+      }
+      for (const f of extra) await remove(f.id);
+
+      // 동기화 도중에 사용자가 또 고쳤다면 덮어쓰지 않고 다음 번에 처리
+      const now = await DB.get('entries', date);
+      if ((now?.updatedAt ?? null) !== (mine?.updatedAt ?? null)) {
+        // 방금 올린 것이 내 이전 내용 그대로라면, 올린 사실만 기록해 가짜 충돌을 막음
+        if (now && mine && same(result, content(mine))) await DB.put('entries', { ...now, hash });
+        continue;
+      }
+      await DB.put('entries', { ...result, hash, dirty: false });
+    }
+
+    // 3) 어느 일기에도 쓰이지 않는 오래된 사진 정리
+    const entries = await DB.all('entries');
+    const keep = new Set(entries.filter(e => !e.deleted).flatMap(e => e.photos));
+    for (const [name, group] of byName) {
+      const m = name.match(/^photo-(.+)\.jpg$/);
+      if (!m || keep.has(m[1])) continue;
+      for (const f of group) {
+        if (f.createdTime && Date.now() - Date.parse(f.createdTime) > ORPHAN_AGE) {
+          await remove(f.id);
+          await DB.del('photos', m[1]);
+        }
+      }
+    }
+  }
+
+  // 이 기기에 없는 사진은 볼 때 내려받습니다.
+  async function photo(id) {
+    const local = await DB.get('photos', id);
+    if (local) return local.blob;
+    if (!token()) return null;
+    const q = new URLSearchParams({ spaces: 'appDataFolder', q: `name='photo-${id}.jpg'`, fields: 'files(id)' });
+    const { files } = await (await call(`${API}?${q}`)).json();
+    if (!files.length) return null;
+    const blob = await (await download(files[0].id)).blob();
+    await DB.put('photos', { id, blob });
+    return blob;
+  }
+
+  function disconnect() {
+    const t = token();
+    if (t && window.google?.accounts) google.accounts.oauth2.revoke(t, () => {});
+    localStorage.removeItem('token');
+  }
+
+  return { clientId, token, signIn, syncAll, photo, disconnect, loadGoogle, merge };
+})();

@@ -1,0 +1,360 @@
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, '0');
+const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+let selected = key(new Date());
+const extraMonths = new Set();   // 연월 선택으로 추가한 달
+let draft = null;      // 편집 중인 내용
+let busy = false;      // 사진 처리 중
+let syncing = null, again = false;
+
+const isDirtyDraft = () => draft && ($('eTitle').value !== draft.origTitle || $('eText').value !== draft.origText || draft.changed);
+const leaveOk = () => !isDirtyDraft() || confirm('저장하지 않은 내용이 있어요. 버릴까요?');
+const setStatus = msg => $('status').textContent = msg;
+
+// 달력 배경용 작은 사진 (원본을 그대로 쓰면 휴대폰이 느려짐)
+const thumbs = new Map();
+async function thumbUrl(id) {
+  if (!thumbs.has(id)) {
+    const blob = await Sync.photo(id);
+    if (!blob) return null;
+    const img = await createImageBitmap(blob);
+    const side = Math.min(img.width, img.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 240;
+    canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 240, 240);
+    img.close();
+    thumbs.set(id, canvas.toDataURL('image/jpeg', 0.8));
+  }
+  return thumbs.get(id);
+}
+
+// 화면 가까이에 온 날짜만 사진을 불러옴 (몇 년치를 한꺼번에 읽지 않도록)
+let watcher;
+async function addThumb(cell) {
+  const url = await thumbUrl(cell.dataset.photo).catch(() => null);
+  if (!url || cell.querySelector('.thumb')) return;
+  const img = new Image(); img.src = url; img.alt = ''; img.className = 'thumb';
+  cell.classList.add('photo-day');
+  cell.prepend(img);
+}
+
+const monthKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+
+function monthNode(y, m, entries) {
+  const section = document.createElement('section');
+  section.className = 'month'; section.dataset.month = `${y}-${pad(m + 1)}`;
+  const title = document.createElement('h4'); title.textContent = `${m + 1}월 ${y}`;
+  const days = document.createElement('div'); days.className = 'days';
+  for (let i = 0; i < new Date(y, m, 1).getDay(); i++) days.append(document.createElement('span'));
+  for (let n = 1; n <= new Date(y, m + 1, 0).getDate(); n++) {
+    const d = new Date(y, m, n), k = key(d), entry = entries.get(k);
+    const b = document.createElement('button');
+    b.className = ['day', entry && 'has', k === selected && 'selected', k === key(new Date()) && 'today',
+      d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat'].filter(Boolean).join(' ');
+    b.dataset.date = k;
+    b.setAttribute('aria-label', k + (entry ? ' 일기 있음' : ''));
+    const num = document.createElement('span'); num.className = 'num'; num.textContent = n;
+    b.append(num);
+    if (entry?.photos[0]) b.dataset.photo = entry.photos[0];
+    b.onclick = () => select(k);
+    days.append(b);
+  }
+  section.append(title, days);
+  return section;
+}
+
+// 첫 일기가 있는 달(최소 1년 전)부터 두 달 뒤까지 이어서 보여줌
+async function renderCalendar() {
+  const entries = new Map((await DB.all('entries')).filter(e => !e.deleted).map(e => [e.date, e]));
+  const now = new Date();
+  const months = [monthKey(new Date(now.getFullYear() - 1, now.getMonth(), 1)),
+    monthKey(new Date(now.getFullYear(), now.getMonth() + 2, 1)),
+    ...[...entries.keys()].map(k => k.slice(0, 7)), ...extraMonths].sort();
+  const [y, m] = months[0].split('-').map(Number);
+  const last = months[months.length - 1];
+  const grid = $('grid');
+  const anchor = topMonth();
+  const offset = anchor ? anchor.offsetTop - grid.scrollTop : 0;
+  const nodes = [];
+  for (let d = new Date(y, m - 1, 1); monthKey(d) <= last; d.setMonth(d.getMonth() + 1)) {
+    nodes.push(monthNode(d.getFullYear(), d.getMonth(), entries));
+  }
+  watcher?.disconnect();
+  grid.replaceChildren(...nodes);
+  if (anchor) grid.scrollTop = findMonth(anchor.dataset.month).offsetTop - offset;
+  watcher = new IntersectionObserver(list => list.forEach(x => {
+    if (x.isIntersecting) { watcher.unobserve(x.target); addThumb(x.target); }
+  }), { root: grid, rootMargin: '300px' });
+  grid.querySelectorAll('[data-photo]').forEach(b => watcher.observe(b));
+}
+
+const findMonth = k => $('grid').querySelector(`[data-month="${k}"]`);
+const topMonth = () => [...$('grid').children].find(s => s.offsetTop + s.offsetHeight > $('grid').scrollTop + 60);
+
+async function showMonth(k) {
+  if (!findMonth(k)) { extraMonths.add(k); await renderCalendar(); }
+  $('grid').scrollTop = findMonth(k).offsetTop;
+  $('monthPick').value = k;
+}
+
+const narrow = () => matchMedia('(max-width: 799px)').matches;
+
+async function select(date) {
+  if (date !== selected) {
+    if (!leaveOk()) return;
+    draft = null;
+    selected = date;
+  }
+  $('grid').querySelector('.selected')?.classList.remove('selected');
+  $('grid').querySelector(`[data-date="${date}"]`)?.classList.add('selected');
+  if (narrow() && !document.body.classList.contains('open')) {
+    document.body.classList.add('open');
+    history.pushState({ panel: true }, '');
+  }
+  await renderPanel();
+  document.querySelector('.content').scrollTop = 0;
+}
+
+// 휴대폰의 뒤로 가기 버튼으로 달력에 돌아오기
+addEventListener('popstate', () => {
+  if (!document.body.classList.contains('open')) return;
+  if (!leaveOk()) return history.pushState({ panel: true }, '');
+  draft = null;
+  document.body.classList.remove('open');
+  renderPanel();
+});
+
+const urls = new Map();
+async function photoNode(id, onRemove) {
+  const box = document.createElement('div'); box.className = 'photo';
+  let url = urls.get(id);
+  if (!url) {
+    const blob = await Sync.photo(id).catch(() => null);
+    if (blob) urls.set(id, url = URL.createObjectURL(blob));
+  }
+  if (url) {
+    const img = new Image(); img.src = url; img.alt = '첨부 사진';
+    img.onclick = () => { $('viewerImg').src = url; $('viewer').showModal(); };
+    box.append(img);
+  } else {
+    const s = document.createElement('span'); s.textContent = '구글에 연결하면 사진이 보여요';
+    box.append(s);
+  }
+  if (onRemove) {
+    const x = document.createElement('button');
+    x.type = 'button'; x.textContent = '✕'; x.setAttribute('aria-label', '사진 빼기'); x.onclick = onRemove;
+    box.append(x);
+  }
+  return box;
+}
+
+let renderSeq = 0;
+async function renderPanel() {
+  const seq = ++renderSeq;
+  const entry = await DB.get('entries', selected);
+  if (seq !== renderSeq) return;
+  const exists = entry && !entry.deleted;
+  const [y, m, d] = selected.split('-').map(Number);
+  $('dateTitle').textContent = new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+  $('empty').hidden = !!(draft || exists);
+  $('reader').hidden = !!(draft || !exists);
+  $('readActions').hidden = $('reader').hidden;
+  $('editor').hidden = !draft;
+  if (draft) return renderDraftPhotos();
+  if (!exists) return;
+  $('rTitle').textContent = entry.title;
+  $('rText').textContent = entry.text;
+  const nodes = await Promise.all(entry.photos.map(id => photoNode(id)));
+  if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
+}
+
+async function renderDraftPhotos() {
+  const current = draft;
+  const nodes = await Promise.all(current.photos.map(id => photoNode(id, () => {
+    current.photos = current.photos.filter(p => p !== id);
+    current.changed = true;
+    renderDraftPhotos();
+  })));
+  if (draft === current) $('ePhotos').replaceChildren(...nodes);
+}
+
+async function startEdit() {
+  const date = selected;
+  const e = await DB.get('entries', date);
+  if (date !== selected) return;
+  const live = e && !e.deleted ? e : { title: '', text: '', photos: [] };
+  draft = { date, photos: [...live.photos], origTitle: live.title, origText: live.text,
+    baseUpdatedAt: e?.updatedAt ?? null, changed: false };
+  $('eTitle').value = live.title;
+  $('eText').value = live.text;
+  $('ePhotos').replaceChildren();
+  await renderPanel();
+  $('eText').focus();
+}
+
+// 사진은 긴 변 1600px JPEG로 줄여 저장 (용량 절약, 촬영 위치정보도 제거됨)
+async function shrink(file) {
+  const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  img.close();
+  return new Promise((ok, fail) => canvas.toBlob(b => b ? ok(b) : fail(new Error('변환 실패')), 'image/jpeg', 0.85));
+}
+
+$('photoInput').onchange = async ev => {
+  const current = draft, files = [...ev.target.files];
+  ev.target.value = '';
+  busy = true; $('saveBtn').disabled = true;
+  let failed = 0;
+  for (const f of files) {
+    try {
+      const id = crypto.randomUUID();
+      await DB.put('photos', { id, blob: await shrink(f) });
+      current.photos.push(id); current.changed = true;
+    } catch { failed++; }
+  }
+  busy = false; $('saveBtn').disabled = false;
+  if (failed) alert(`사진 ${failed}장은 읽지 못했어요. JPG나 PNG로 바꿔서 올려 주세요.`);
+  if (draft === current) renderDraftPhotos();
+};
+
+$('editor').onsubmit = async ev => {
+  ev.preventDefault();
+  if (busy || !draft) return;
+  let entry = { date: draft.date, title: $('eTitle').value.trim(), text: $('eText').value,
+    photos: draft.photos, deleted: false, updatedAt: Date.now() };
+  if (!entry.title && !entry.text.trim() && !entry.photos.length) return alert('내용을 입력해 주세요.');
+  try {
+    const prev = await DB.get('entries', draft.date);
+    // 편집하는 사이 동기화로 내용이 바뀌었으면 합쳐서 보존
+    if (prev && !prev.deleted && prev.updatedAt !== draft.baseUpdatedAt) entry = { ...Sync.merge(entry, prev), updatedAt: Date.now() };
+    await DB.put('entries', { ...entry, hash: prev?.hash, dirty: true });
+  } catch (e) {
+    return alert('저장하지 못했어요. 기기 저장 공간을 확인해 주세요.\n' + e.message);
+  }
+  draft = null;
+  navigator.storage?.persist?.();
+  await renderCalendar(); await renderPanel();
+  sync();
+};
+
+$('writeBtn').onclick = startEdit;
+$('editBtn').onclick = startEdit;
+$('cancelBtn').onclick = () => { if (leaveOk()) { draft = null; renderPanel(); } };
+$('deleteBtn').onclick = async () => {
+  if (!confirm('이 날의 일기를 삭제할까요? 되돌릴 수 없어요.')) return;
+  const prev = await DB.get('entries', selected);
+  await DB.put('entries', { date: selected, title: '', text: '', photos: [], deleted: true,
+    updatedAt: Date.now(), hash: prev?.hash, dirty: true });
+  await renderCalendar(); await renderPanel();
+  sync();
+};
+
+// 경계선을 끌어 달력 너비 조절 (칸이 정사각형이라 세로 높이도 함께 변함). 기기별로 기억
+const splitter = $('splitter');
+function setSide(px) {
+  const w = Math.round(Math.max(260, Math.min(px, 640, innerWidth - 340)));
+  document.documentElement.style.setProperty('--side', w + 'px');
+  localStorage.setItem('sideWidth', w);
+}
+if (localStorage.getItem('sideWidth')) document.documentElement.style.setProperty('--side', localStorage.getItem('sideWidth') + 'px');
+splitter.onpointerdown = e => { e.preventDefault(); splitter.setPointerCapture(e.pointerId); splitter.classList.add('dragging'); };
+splitter.onpointermove = e => { if (splitter.hasPointerCapture(e.pointerId)) setSide(e.clientX); };
+splitter.onlostpointercapture = () => splitter.classList.remove('dragging');
+splitter.ondblclick = () => { localStorage.removeItem('sideWidth'); document.documentElement.style.removeProperty('--side'); };
+splitter.onkeydown = e => {
+  const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+  if (step) { e.preventDefault(); setSide(document.querySelector('aside').offsetWidth + step); }
+};
+
+$('closeBtn').onclick = () => history.back();
+$('today').onclick = async () => { await showMonth(key(new Date()).slice(0, 7)); if (!narrow()) select(key(new Date())); };
+$('monthPick').onchange = e => { if (e.target.value) showMonth(e.target.value); };
+$('grid').onscroll = () => { const s = topMonth(); if (s && document.activeElement !== $('monthPick')) $('monthPick').value = s.dataset.month; };
+
+function sync() {
+  if (!Sync.clientId()) return setStatus('이 기기에만 저장 중');
+  if (!Sync.token()) { $('syncBtn').textContent = '구글 연결'; return setStatus('동기화하려면 연결하세요'); }
+  if (syncing) { again = true; return syncing; }
+  $('syncBtn').textContent = '동기화';
+  setStatus('동기화 중…');
+  syncing = Sync.syncAll()
+    .then(async () => {
+      setStatus('동기화 완료 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));
+      await renderCalendar();
+      if (!draft) await renderPanel();
+    })
+    .catch(e => setStatus('동기화 실패: ' + e.message))
+    .finally(() => { syncing = null; if (again) { again = false; sync(); } });
+  return syncing;
+}
+
+$('syncBtn').onclick = async () => {
+  if (!Sync.clientId()) return $('settings').showModal();
+  try { if (!Sync.token()) await Sync.signIn(); await sync(); }
+  catch (e) { setStatus('연결 실패: ' + e.message); }
+};
+
+$('menuBtn').onclick = () => { $('clientId').value = Sync.clientId(); $('settings').showModal(); };
+$('closeSettings').onclick = () => $('settings').close();
+$('settings').onclose = () => {
+  const v = $('clientId').value.trim();
+  if (v && v !== window.DIARY_CONFIG.clientId) localStorage.setItem('clientId', v);
+  else localStorage.removeItem('clientId');
+  if (Sync.clientId()) Sync.loadGoogle().catch(() => {});
+  sync();
+};
+$('disconnectBtn').onclick = () => { Sync.disconnect(); $('settings').close(); };
+$('viewer').onclick = () => $('viewer').close();
+
+const toDataUrl = blob => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
+
+$('exportBtn').onclick = async () => {
+  const entries = (await DB.all('entries')).filter(e => !e.deleted);
+  const photos = {};
+  let missing = 0;
+  for (const id of new Set(entries.flatMap(e => e.photos))) {
+    const blob = await Sync.photo(id).catch(() => null);
+    if (blob) photos[id] = await toDataUrl(blob); else missing++;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ entries, photos })], { type: 'application/json' }));
+  a.download = `diary-backup-${key(new Date())}.json`;
+  a.click();
+  if (missing) alert(`사진 ${missing}장은 이 기기에 없어 백업에서 빠졌어요. 구글에 연결한 뒤 다시 내보내 주세요.`);
+};
+
+$('importInput').onchange = async ev => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    for (const [id, url] of Object.entries(data.photos)) {
+      if (!url.startsWith('data:image/')) continue;
+      await DB.put('photos', { id, blob: await (await fetch(url)).blob() });
+    }
+    for (const e of data.entries) {
+      const prev = await DB.get('entries', e.date);
+      const incoming = { date: e.date, title: e.title, text: e.text, photos: e.photos, deleted: false, updatedAt: e.updatedAt };
+      const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
+      await DB.put('entries', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
+    }
+    alert(`일기 ${data.entries.length}건을 가져왔어요.`);
+    await renderCalendar(); await renderPanel(); sync();
+  } catch (e) { alert('백업 파일을 읽지 못했어요: ' + e.message); }
+};
+
+addEventListener('beforeunload', e => { if (isDirtyDraft()) e.preventDefault(); });
+addEventListener('online', sync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (Sync.clientId()) Sync.loadGoogle().catch(() => {});
+renderCalendar().then(() => showMonth(selected.slice(0, 7))).then(renderPanel).then(sync);

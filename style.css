@@ -1,0 +1,64 @@
+:root{--bg:#f4f2ee;--card:#fff;--ink:#222;--sub:#6b6b6b;--line:#ddd8cf;--accent:#3f5f8a;--red:#b23b3b;--blue:#2c5fb3}
+@media (prefers-color-scheme:dark){:root{--bg:#17181a;--card:#222427;--ink:#ececec;--sub:#9b9b9b;--line:#383a3f;--accent:#7ba3d6;--red:#e57c7c;--blue:#82aaf0}}
+*{box-sizing:border-box}
+html{font-size:9pt} /* 앱 전체 글자 크기 */
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.6 system-ui,"Malgun Gothic",sans-serif}
+h1{font-size:1.05rem;margin:0;flex:1}h2{font-size:1rem;margin:0}h3{margin:0 0 12px;font-size:1.35rem}
+.row,.side-top,.cal-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#app{display:flex;height:100vh;height:100dvh}
+aside{display:flex;flex-direction:column;width:100%;min-width:0;background:var(--card);padding:8px 10px 0}
+#status{font-size:.75rem;color:var(--sub);min-height:1.4em}
+#panel{display:none;position:fixed;inset:0;z-index:5;flex-direction:column;background:var(--card)}
+body.open #panel{display:flex}
+.bar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);min-height:59px}
+.bar h2{flex:1;text-align:center}
+.content{flex:1;overflow-y:auto;padding:24px 16px 48px}
+.content>*{max-width:720px;margin-inline:auto}
+#empty{text-align:center;color:var(--sub)}
+#grid,.week{font-size:11pt} /* 달력 글자 크기 */
+.week{font-size:9pt}
+#splitter{display:none;flex:none;width:9px;cursor:col-resize;touch-action:none;background:linear-gradient(90deg,transparent 4px,var(--line) 4px,var(--line) 5px,transparent 5px)}
+#splitter:hover,#splitter:focus-visible,#splitter.dragging{background:var(--accent);outline:none}
+@media (min-width:800px){
+  aside{width:min(var(--side,360px),calc(100vw - 340px));flex:none}
+  #splitter{display:block}
+  #panel{display:flex;position:static;flex:1;min-width:0}
+  #closeBtn{display:none}
+}
+button,.file,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button,.file{cursor:pointer;min-height:42px;display:inline-flex;align-items:center;justify-content:center}
+button:disabled{opacity:.5}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--card)}
+.danger{color:var(--red)}
+.cal-nav{margin-bottom:6px}.cal-nav input{flex:1;min-width:0}
+.week,.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.week{text-align:center;font-size:.8rem;color:var(--sub);padding-bottom:4px;border-bottom:1px solid var(--line)}
+.sun{color:var(--red)}.sat{color:var(--blue)}
+#grid{flex:1;overflow-y:auto;position:relative;padding-bottom:24px}
+.month h4{margin:0;padding:18px 6px 10px;font-size:1.05em}
+.day{aspect-ratio:1;padding:0;min-height:0;position:relative;border:0;border-radius:9px;background:transparent}
+.day.today{font-weight:700;text-decoration:underline}
+.day.has{background:#27a862;color:#fff}
+.day.selected{outline:3px solid var(--accent);outline-offset:-1px}
+.day .num{position:relative}
+.day .thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:9px}
+.day.photo-day .num{color:#fff;text-shadow:0 0 4px #000,0 0 2px #000;font-weight:700}
+#editor{display:flex;flex-direction:column;gap:10px}
+textarea{resize:vertical}
+#rText,#eText{line-height:1.5} /* 일기 줄 간격 */
+#rText{white-space:pre-wrap;overflow-wrap:anywhere}
+#rPhotos .photo{margin-top:12px}
+#rPhotos img{display:block;width:100%;height:auto;max-height:75vh;object-fit:contain;border-radius:8px;cursor:pointer}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-bottom:10px}
+.photos .photo{position:relative;aspect-ratio:1}
+.photos img{width:100%;height:100%;object-fit:cover;border-radius:8px;cursor:pointer}
+.photo button{position:absolute;top:4px;right:4px;min-height:30px;width:30px;padding:0;border-radius:50%}
+.photo span{font-size:.8rem;color:var(--sub)}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);width:min(440px,92vw)}
+dialog::backdrop{background:#0008}
+dialog label:not(.file){display:block}dialog input:not([type=file]){width:100%}
+dialog .row{margin-top:10px}
+.hint{font-size:.8rem;color:var(--sub)}
+#viewer{width:auto;max-width:96vw;padding:6px}
+#viewerImg{max-width:90vw;max-height:88vh;display:block}
