@@ -184,8 +184,9 @@ const topMonth = () => [...$('grid').children].find(s => s.offsetTop + s.offsetH
 
 async function showMonth(k) {
   if (view === 'list') {  // 목록에서는 그 달(일기가 없으면 그 이전 달)로 이동
+    // 달 제목줄은 위에 붙어 있는(sticky) 동안 offsetTop이 바뀌므로, 바로 아래 일기 위치로 계산
     const h = [...$('list').querySelectorAll('.lmonth')].find(h => h.dataset.month <= k);
-    if (h) $('list').scrollTop = h.offsetTop;
+    if (h) $('list').scrollTop = h.nextElementSibling.offsetTop - h.offsetHeight;
     $('monthPick').value = k;
     $('list').onscroll();  // 실제로 맨 위에 보이는 달로 맞춤 (연월 칸을 쓰는 중이면 그대로)
     return;
