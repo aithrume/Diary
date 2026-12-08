@@ -2,3 +2,4 @@
 *.zip
 diary-backup-*.json
 upload/
+.claude/
