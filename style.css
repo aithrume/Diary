@@ -120,3 +120,10 @@ body:not(.listview) #list{display:none}
 .side-top{flex-wrap:nowrap}
 .side-top button{min-height:34px;padding:0 10px;flex:none}
 #searchBtn,#menuBtn{font-size:1.6rem;line-height:1;padding:0 8px;min-width:40px}
+/* PC(마우스로 쓰는 기기)에서만 목록 글자를 1pt씩 작게 */
+@media (hover:hover) and (pointer:fine){
+  #list{font-size:9pt}
+  .lmonth{font-size:7.1pt}
+  .ldate small{font-size:6.2pt}
+  .ldate strong{font-size:8.9pt}
+}
