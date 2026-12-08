@@ -20,11 +20,16 @@
     </div>
     <span id="status" role="status"></span>
     <div class="cal-nav">
+      <div class="viewsw" role="group" aria-label="보기 방식">
+        <button id="viewCal" aria-label="달력으로 보기" title="달력">📅</button>
+        <button id="viewList" aria-label="목록으로 보기" title="목록">☰</button>
+      </div>
       <input type="month" id="monthPick" aria-label="연월로 이동">
       <button id="today">오늘</button>
     </div>
     <div class="week"><span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span></div>
     <div id="grid"></div>
+    <div id="list" aria-label="일기 목록"></div>
   </aside>
   <div id="splitter" role="separator" aria-orientation="vertical" aria-label="달력 너비 조절" tabindex="0" title="끌어서 달력 크기 조절 (두 번 누르면 원래대로)"></div>
 

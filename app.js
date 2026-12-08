@@ -88,12 +88,108 @@ async function renderCalendar() {
     if (x.isIntersecting) { watcher.unobserve(x.target); addThumb(x.target); }
   }), { root: grid, rootMargin: '300px' });
   grid.querySelectorAll('[data-photo]').forEach(b => watcher.observe(b));
+  if (view === 'list') await renderList();
 }
+
+// 목록 보기: 최근 일기부터, 달마다 제목줄. 기기마다 마지막으로 고른 보기를 기억
+let view = localStorage.getItem('view') === 'list' ? 'list' : 'calendar';
+let listWatcher;
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+function listItem(e) {
+  const [y, m, d] = e.date.split('-').map(Number);
+  const wd = new Date(y, m - 1, d).getDay();
+  const b = document.createElement('button');
+  b.className = 'litem' + (e.date === selected ? ' selected' : '');
+  b.dataset.date = e.date;
+  if (e.photos[0]) b.dataset.photo = e.photos[0];
+  const date = document.createElement('span');
+  date.className = 'ldate' + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : '');
+  const w = document.createElement('small'); w.textContent = WEEKDAYS[wd];
+  const n = document.createElement('strong'); n.textContent = d + '일';
+  date.append(w, n);
+  // 제목이 없으면 본문 첫 줄을 제목처럼 보여줌
+  const lines = e.text.trim().split('\n');
+  const titleText = e.title || lines.shift() || (e.photos.length ? '사진' : '');
+  const body = document.createElement('span'); body.className = 'lbody';
+  const title = document.createElement('strong'); title.className = 'ltitle'; title.textContent = titleText;
+  const snip = document.createElement('span'); snip.className = 'lsnip';
+  snip.textContent = (e.title ? e.text : lines.join(' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  body.append(title, snip);
+  b.append(date, body);
+  b.onclick = () => select(e.date);
+  return b;
+}
+
+async function addListThumb(b) {
+  const url = await thumbUrl(b.dataset.photo).catch(() => null);
+  if (!url || b.querySelector('.lthumb')) return;
+  const img = new Image(); img.src = url; img.alt = ''; img.className = 'lthumb';
+  b.append(img);
+}
+
+async function renderList() {
+  const box = $('list');
+  const entries = (await DB.all('entries')).filter(e => !e.deleted).sort((a, b) => b.date.localeCompare(a.date));
+  const top = box.scrollTop;
+  const nodes = [];
+  let month = '';
+  for (const e of entries) {
+    if (e.date.slice(0, 7) !== month) {
+      month = e.date.slice(0, 7);
+      const h = document.createElement('h4'); h.className = 'lmonth'; h.dataset.month = month;
+      h.textContent = `${month.slice(0, 4)}년 ${Number(month.slice(5))}월`;
+      nodes.push(h);
+    }
+    nodes.push(listItem(e));
+  }
+  if (!entries.length) {
+    const p = document.createElement('p'); p.className = 'hint lempty'; p.textContent = '아직 쓴 일기가 없어요.';
+    nodes.push(p);
+  }
+  listWatcher?.disconnect();
+  box.replaceChildren(...nodes);
+  box.scrollTop = top;
+  listWatcher = new IntersectionObserver(list => list.forEach(x => {
+    if (x.isIntersecting) { listWatcher.unobserve(x.target); addListThumb(x.target); }
+  }), { root: box, rootMargin: '300px' });
+  box.querySelectorAll('[data-photo]').forEach(b => listWatcher.observe(b));
+}
+
+function applyView() {
+  document.body.classList.toggle('listview', view === 'list');
+  $('viewCal').setAttribute('aria-pressed', view === 'calendar');
+  $('viewList').setAttribute('aria-pressed', view === 'list');
+}
+
+async function setView(v) {
+  view = v;
+  localStorage.setItem('view', v);
+  applyView();
+  const k = $('monthPick').value || selected.slice(0, 7);
+  if (v === 'list') await renderList();
+  await showMonth(k);
+  if (v === 'list') $('list').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+}
+$('viewCal').onclick = () => setView('calendar');
+$('viewList').onclick = () => setView('list');
+$('list').onscroll = () => {
+  const box = $('list');
+  const item = [...box.querySelectorAll('.litem')].find(b => b.offsetTop + b.offsetHeight > box.scrollTop + 30);
+  if (item && document.activeElement !== $('monthPick')) $('monthPick').value = item.dataset.date.slice(0, 7);
+};
 
 const findMonth = k => $('grid').querySelector(`[data-month="${k}"]`);
 const topMonth = () => [...$('grid').children].find(s => s.offsetTop + s.offsetHeight > $('grid').scrollTop + 60);
 
 async function showMonth(k) {
+  if (view === 'list') {  // 목록에서는 그 달(일기가 없으면 그 이전 달)로 이동
+    const h = [...$('list').querySelectorAll('.lmonth')].find(h => h.dataset.month <= k);
+    if (h) $('list').scrollTop = h.offsetTop;
+    $('monthPick').value = k;
+    $('list').onscroll();  // 실제로 맨 위에 보이는 달로 맞춤 (연월 칸을 쓰는 중이면 그대로)
+    return;
+  }
   if (!findMonth(k)) { extraMonths.add(k); await renderCalendar(); }
   $('grid').scrollTop = findMonth(k).offsetTop;
   $('monthPick').value = k;
@@ -109,6 +205,8 @@ async function select(date) {
   }
   $('grid').querySelector('.selected')?.classList.remove('selected');
   $('grid').querySelector(`[data-date="${date}"]`)?.classList.add('selected');
+  $('list').querySelector('.selected')?.classList.remove('selected');
+  $('list').querySelector(`[data-date="${date}"]`)?.classList.add('selected');
   if (narrow() && !document.body.classList.contains('open')) {
     document.body.classList.add('open');
     history.pushState({ panel: true }, '');
@@ -531,4 +629,5 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) sync
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (Sync.clientId()) Sync.loadGoogle().catch(() => {});
+applyView();
 renderCalendar().then(() => showMonth(selected.slice(0, 7))).then(renderPanel).then(sync);
