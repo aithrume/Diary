@@ -482,7 +482,7 @@ function sync() {
   if (syncing) { again = true; return syncing; }
   $('syncBtn').textContent = '동기화';
   setStatus('동기화 중…');
-  syncing = Sync.syncAll()
+  syncing = Sync.syncAll(msg => setStatus(msg))
     .then(async () => {
       setStatus('동기화 완료 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }));
       await renderCalendar();

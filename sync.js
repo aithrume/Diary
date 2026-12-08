@@ -93,16 +93,21 @@ const Sync = (() => {
       photos: [...new Set([...a.photos, ...b.photos])], updatedAt: Math.max(a.updatedAt, b.updatedAt) };
   }
 
-  async function syncAll() {
+  // progress: 진행 상황 문구를 받는 함수 (상태 줄에 표시)
+  async function syncAll(progress = () => {}) {
+    const pct = (i, n) => `${i}/${n} (${Math.floor(i / n * 100)}%)`;
+    progress('드라이브 목록 확인 중…');
     const files = await list();
     const byName = new Map();
     for (const f of files) byName.set(f.name, [...(byName.get(f.name) || []), f]);
 
     // 1) 새 사진 올리기 (일기보다 먼저 올려야 다른 기기에서 빈칸이 안 생깁니다)
     const used = new Set((await DB.all('entries')).filter(e => !e.deleted).flatMap(e => e.photos));
-    for (const p of await DB.all('photos')) {
+    const newPhotos = (await DB.all('photos')).filter(p => used.has(p.id) && !byName.has(`photo-${p.id}.jpg`));
+    for (const [i, p] of newPhotos.entries()) {
+      progress('사진 올리는 중 ' + pct(i, newPhotos.length));
       const name = `photo-${p.id}.jpg`;
-      if (used.has(p.id) && !byName.has(name)) byName.set(name, [await upload(name, p.blob)]);
+      byName.set(name, [await upload(name, p.blob)]);
     }
 
     // 2) 일기 맞추기
@@ -113,7 +118,9 @@ const Sync = (() => {
       if (m) dates.add(m[1]);
     }
 
+    let done = 0;
     for (const date of dates) {
+      if (done++ % 20 === 0) progress('일기 맞추는 중 ' + pct(done - 1, dates.size));
       const name = `entry-${date}.json`;
       const [file, ...extra] = (byName.get(name) || []).sort((a, b) => a.id.localeCompare(b.id));
       const mine = local.get(date);
@@ -147,6 +154,7 @@ const Sync = (() => {
     }
 
     // 3) 어느 일기에도 쓰이지 않는 오래된 사진 정리
+    progress('마무리 중…');
     const entries = await DB.all('entries');
     const keep = new Set(entries.filter(e => !e.deleted).flatMap(e => e.photos));
     for (const [name, group] of byName) {
