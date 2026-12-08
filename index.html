@@ -15,6 +15,7 @@
     <div class="side-top">
       <h1>나의 일기장</h1>
       <button id="syncBtn">구글 연결</button>
+      <button id="searchBtn" aria-label="검색" title="검색">🔍</button>
       <button id="menuBtn" aria-label="설정">⚙</button>
     </div>
     <span id="status" role="status"></span>
@@ -78,6 +79,16 @@
     <button id="closeSettings" class="primary">닫기</button>
     <button id="disconnectBtn">구글 연결 해제</button>
   </div>
+</dialog>
+
+<dialog id="search" aria-label="일기 검색">
+  <div class="search-top">
+    <input type="search" id="q" placeholder="제목·본문 검색 (띄어 쓰면 모두 포함)" aria-label="검색어" autocomplete="off">
+    <button id="closeSearch" aria-label="검색 닫기">✕</button>
+  </div>
+  <label class="check"><input type="checkbox" id="qPhoto"> 사진 있는 일기만</label>
+  <p id="qInfo" class="hint" role="status"></p>
+  <ul id="results"></ul>
 </dialog>
 
 <dialog id="viewer"><img id="viewerImg" alt="첨부 사진"></dialog>

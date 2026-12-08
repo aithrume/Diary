@@ -315,6 +315,77 @@ $('settings').onclose = () => {
 $('disconnectBtn').onclick = () => { Sync.disconnect(); $('settings').close(); };
 $('viewer').onclick = () => $('viewer').close();
 
+// 검색: 제목·본문에서 띄어 쓴 낱말이 모두 들어 있는 일기를 최근 것부터 보여줌
+const SEARCH_LIMIT = 300;
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+let searchSeq = 0, searchTimer;
+
+// 찾은 낱말을 <mark>로 감싼 노드들 (innerHTML을 쓰지 않아 일기 내용이 코드로 해석되지 않음)
+function highlight(str, re) {
+  return str.split(re).map((part, i) => {
+    if (i % 2 === 0) return document.createTextNode(part);
+    const m = document.createElement('mark'); m.textContent = part; return m;
+  });
+}
+
+function snippet(text, re) {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const at = re ? flat.search(new RegExp(re.source, 'i')) : -1;
+  const start = Math.max(0, at - 30);
+  const cut = flat.slice(start, start + 120);
+  return (start > 0 ? '…' : '') + cut + (start + 120 < flat.length ? '…' : '');
+}
+
+function resultNode(e, re) {
+  const [y, m, d] = e.date.split('-').map(Number);
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'result';
+  const date = document.createElement('span'); date.className = 'rdate';
+  date.textContent = new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
+    + (e.photos.length ? ` · 사진 ${e.photos.length}` : '');
+  b.append(date);
+  if (e.title) { const t = document.createElement('strong'); t.append(...(re ? highlight(e.title, re) : [e.title])); b.append(t); }
+  const s = document.createElement('span'); s.className = 'snip';
+  const snip = snippet(e.text, re);
+  s.append(...(re ? highlight(snip, re) : [snip]));
+  b.append(s);
+  b.onclick = async () => {
+    if (!leaveOk()) return;
+    draft = null;
+    $('search').close();
+    await showMonth(e.date.slice(0, 7));
+    await select(e.date);
+  };
+  const li = document.createElement('li'); li.append(b);
+  return li;
+}
+
+async function runSearch() {
+  const seq = ++searchSeq;
+  const words = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const photoOnly = $('qPhoto').checked;
+  if (!words.length && !photoOnly) { $('qInfo').textContent = ''; $('results').replaceChildren(); return; }
+  const all = await DB.all('entries');
+  if (seq !== searchSeq) return;
+  const hits = all.filter(e => !e.deleted && (!photoOnly || e.photos.length) &&
+    words.every(w => (e.title + '\n' + e.text).toLowerCase().includes(w)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const re = words.length ? new RegExp(`(${words.map(escapeRe).join('|')})`, 'gi') : null;
+  $('qInfo').textContent = !hits.length ? '찾는 일기가 없어요.'
+    : `${hits.length}건` + (hits.length > SEARCH_LIMIT ? ` (최근 ${SEARCH_LIMIT}건만 보여요)` : '');
+  $('results').replaceChildren(...hits.slice(0, SEARCH_LIMIT).map(e => resultNode(e, re)));
+  $('results').scrollTop = 0;
+}
+
+$('searchBtn').onclick = () => { $('search').showModal(); $('q').select(); runSearch(); };
+$('closeSearch').onclick = () => $('search').close();
+$('search').onclick = e => {  // 창 바깥(어두운 부분)을 누르면 닫기
+  const r = $('search').getBoundingClientRect();
+  if (e.target === $('search') && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) $('search').close();
+};
+$('q').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); };
+$('qPhoto').onchange = runSearch;
+
 const toDataUrl = blob => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
 
 $('exportBtn').onclick = async () => {
