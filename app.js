@@ -330,12 +330,40 @@ async function renderPanel() {
   $('reader').hidden = !!(draft || !exists);
   $('readActions').hidden = $('reader').hidden;
   $('editor').hidden = !draft;
+  renderPast(seq);
   if (draft) return renderDraftPhotos();
   if (!exists) return;
   $('rTitle').textContent = entry.title;
   $('rText').textContent = entry.text;
   const nodes = await Promise.all(entry.photos.map(id => photoNode(id)));
   if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
+}
+
+// 지난 해 같은 월·일의 일기를 최근 해부터 본문과 사진까지 모두 보여줌 (쓰는 중에는 숨김)
+async function renderPast(seq) {
+  if (draft) { $('past').hidden = true; return; }
+  const date = selected, md = date.slice(5), year = Number(date.slice(0, 4));
+  const past = (await DB.all('entries'))
+    .filter(e => !e.deleted && e.date.slice(5) === md && e.date < date)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const nodes = await Promise.all(past.map(async e => {
+    const [y, m, d] = e.date.split('-').map(Number);
+    const item = document.createElement('article'); item.className = 'past-item';
+    const go = document.createElement('button'); go.type = 'button'; go.className = 'past-date';
+    go.textContent = `${year - y}년 전 · ` + new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
+    go.title = '이 날로 가기';
+    go.onclick = async () => { if (!leaveOk()) return; draft = null; await showMonth(e.date.slice(0, 7)); await select(e.date); };
+    item.append(go);
+    if (e.title) { const t = document.createElement('h4'); t.textContent = e.title; item.append(t); }
+    const text = document.createElement('p'); text.className = 'past-text'; text.textContent = e.text;
+    const photos = document.createElement('div'); photos.className = 'past-photos';
+    photos.append(...await Promise.all(e.photos.map(id => photoNode(id))));
+    item.append(text, photos);
+    return item;
+  }));
+  if (seq !== renderSeq || date !== selected || draft) return;
+  $('pastList').replaceChildren(...nodes);
+  $('past').hidden = !nodes.length;
 }
 
 async function renderDraftPhotos() {

@@ -106,3 +106,12 @@ body:not(.listview) #list{display:none}
 .lsnip{color:var(--sub);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .lthumb{flex:none;width:64px;height:64px;object-fit:cover;border-radius:8px}
 .lempty{text-align:center;padding:24px}
+#past{margin-top:36px;border-top:2px solid var(--line);padding-top:4px}
+.past-head{font-size:1rem;color:var(--sub);margin:10px 0 0}
+.past-item{margin-top:22px}
+.past-item h4{margin:2px 0 6px;font-size:1.15rem}
+.past-date{border:0;padding:0;min-height:0;background:none;color:var(--accent);font-weight:700}
+.past-date:hover{text-decoration:underline}
+.past-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;margin:0} /* 일기 줄 간격과 같게 */
+.past-photos .photo{margin-top:12px}
+.past-photos img{display:block;width:100%;height:auto;max-height:75vh;object-fit:contain;border-radius:8px;cursor:pointer}
