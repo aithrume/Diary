@@ -7,6 +7,7 @@ const extraMonths = new Set();   // 연월 선택으로 추가한 달
 let draft = null;      // 편집 중인 내용
 let busy = false;      // 사진 처리 중
 let syncing = null, again = false;
+let importing = false;  // 백업 가져오는 중에는 동기화를 미룸
 
 const isDirtyDraft = () => draft && ($('eTitle').value !== draft.origTitle || $('eText').value !== draft.origText || draft.changed);
 const leaveOk = () => !isDirtyDraft() || confirm('저장하지 않은 내용이 있어요. 버릴까요?');
@@ -279,6 +280,7 @@ $('monthPick').onchange = e => { if (e.target.value) showMonth(e.target.value); 
 $('grid').onscroll = () => { const s = topMonth(); if (s && document.activeElement !== $('monthPick')) $('monthPick').value = s.dataset.month; };
 
 function sync() {
+  if (importing) return;
   if (!Sync.clientId()) return setStatus('이 기기에만 저장 중');
   if (!Sync.token()) { $('syncBtn').textContent = '구글 연결'; return setStatus('동기화하려면 연결하세요'); }
   if (syncing) { again = true; return syncing; }
@@ -330,28 +332,43 @@ $('exportBtn').onclick = async () => {
   if (missing) alert(`사진 ${missing}장은 이 기기에 없어 백업에서 빠졌어요. 구글에 연결한 뒤 다시 내보내 주세요.`);
 };
 
+async function importFile(file) {
+  const data = JSON.parse(await file.text());
+  for (const [id, url] of Object.entries(data.photos)) {
+    if (!url.startsWith('data:image/')) continue;
+    await DB.put('photos', { id, blob: await (await fetch(url)).blob() });
+  }
+  for (const e of data.entries) {
+    const prev = await DB.get('entries', e.date);
+    const incoming = { date: e.date, title: e.title, text: e.text, photos: e.photos, deleted: false, updatedAt: e.updatedAt };
+    const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
+    await DB.put('entries', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
+  }
+  return data.entries.length;
+}
+
+// 여러 백업 파일을 골라도 한 개씩 차례로 읽음 (큰 파일을 한꺼번에 메모리에 올리지 않도록)
 $('importInput').onchange = async ev => {
-  const file = ev.target.files[0];
+  const files = [...ev.target.files].sort((a, b) => a.name.localeCompare(b.name));
   ev.target.value = '';
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    for (const [id, url] of Object.entries(data.photos)) {
-      if (!url.startsWith('data:image/')) continue;
-      await DB.put('photos', { id, blob: await (await fetch(url)).blob() });
-    }
-    for (const e of data.entries) {
-      const prev = await DB.get('entries', e.date);
-      const incoming = { date: e.date, title: e.title, text: e.text, photos: e.photos, deleted: false, updatedAt: e.updatedAt };
-      const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
-      await DB.put('entries', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
-    }
-    alert(`일기 ${data.entries.length}건을 가져왔어요.`);
-    await renderCalendar(); await renderPanel(); sync();
-  } catch (e) { alert('백업 파일을 읽지 못했어요: ' + e.message); }
+  if (!files.length) return;
+  importing = true;
+  $('settings').close();
+  let count = 0;
+  const failed = [];
+  for (const [i, file] of files.entries()) {
+    setStatus(`가져오는 중 ${i + 1}/${files.length}: ${file.name}`);
+    try { count += await importFile(file); }
+    catch (e) { failed.push(`${file.name} (${e.message})`); }
+  }
+  importing = false;
+  navigator.storage?.persist?.();
+  await renderCalendar(); await renderPanel();
+  alert(`일기 ${count}건을 가져왔어요.` + (failed.length ? `\n\n읽지 못한 파일:\n${failed.join('\n')}` : ''));
+  sync();
 };
 
-addEventListener('beforeunload', e => { if (isDirtyDraft()) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (isDirtyDraft() || importing) e.preventDefault(); });
 addEventListener('online', sync);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
