@@ -115,3 +115,8 @@ body:not(.listview) #list{display:none}
 .past-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;margin:0} /* 일기 줄 간격과 같게 */
 .past-photos .photo{margin-top:12px}
 .past-photos img{display:block;width:100%;height:auto;max-height:75vh;object-fit:contain;border-radius:8px;cursor:pointer}
+/* 맨 위 제목과 버튼 */
+.side-top h1{font-size:1.6rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.side-top{flex-wrap:nowrap}
+.side-top button{min-height:34px;padding:0 10px;flex:none}
+#searchBtn,#menuBtn{font-size:1.6rem;line-height:1;padding:0 8px;min-width:40px}
