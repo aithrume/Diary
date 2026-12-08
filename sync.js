@@ -1,6 +1,9 @@
 // 구글 드라이브 동기화. 앱 전용 숨김 폴더(appDataFolder)만 접근합니다.
 const Sync = (() => {
-  const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  const CAL_SCOPE = 'https://www.googleapis.com/auth/calendar.events.readonly';  // 일정 읽기만
+  const SCOPE = DRIVE_SCOPE + ' ' + CAL_SCOPE;
+  const CAL_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
   const API = 'https://www.googleapis.com/drive/v3/files';
   const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
   const CONFLICT = '\n\n----- 다른 기기에서 쓴 내용 -----\n';
@@ -29,7 +32,7 @@ const Sync = (() => {
         callback: r => {
           if (r.error) return fail(new Error(r.error));
           localStorage.setItem('token', JSON.stringify({
-            value: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000,
+            value: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000, scope: r.scope || '',
           }));
           ok();
         },
@@ -166,11 +169,28 @@ const Sync = (() => {
     return blob;
   }
 
+  // 사용자가 캘린더 권한을 허락했는지 (예전에 연결한 기기는 다시 연결해야 함)
+  const hasCalendar = () => !!token() && (saved().scope || '').split(' ').includes(CAL_SCOPE);
+
+  // 기본 캘린더에서 그날(이 기기의 시간대 기준) 일정을 시간순으로 가져옵니다.
+  async function events(date) {
+    const [y, m, d] = date.split('-').map(Number);
+    const q = new URLSearchParams({
+      timeMin: new Date(y, m - 1, d).toISOString(), timeMax: new Date(y, m - 1, d + 1).toISOString(),
+      singleEvents: 'true', orderBy: 'startTime', maxResults: '100',
+      fields: 'items(id,status,summary,start,end,htmlLink)',
+    });
+    const res = await fetch(`${CAL_API}?${q}`, { headers: { Authorization: 'Bearer ' + token() } });
+    if (res.status === 401) { localStorage.removeItem('token'); throw new Error('다시 연결해 주세요'); }
+    if (!res.ok) throw new Error('캘린더 오류 ' + res.status);
+    return ((await res.json()).items || []).filter(e => e.status !== 'cancelled');
+  }
+
   function disconnect() {
     const t = token();
     if (t && window.google?.accounts) google.accounts.oauth2.revoke(t, () => {});
     localStorage.removeItem('token');
   }
 
-  return { clientId, token, signIn, syncAll, photo, disconnect, loadGoogle, merge };
+  return { clientId, token, signIn, syncAll, photo, disconnect, loadGoogle, merge, hasCalendar, events };
 })();

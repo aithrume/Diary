@@ -150,9 +150,76 @@ async function photoNode(id, onRemove) {
   return box;
 }
 
+// 구글 캘린더(기본 캘린더)의 그날 일정. 읽기만 하고 일기에는 저장하지 않음
+const agendaCache = new Map();   // 날짜 → { at, items }
+const AGENDA_FRESH = 5 * 60 * 1000;
+let agendaSeq = 0, agendaDate = null, agendaOpen = false;
+const hm = t => t.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+
+function agendaMessage(text, button) {
+  $('agenda').hidden = false;
+  $('agendaList').replaceChildren();
+  $('agendaMore').hidden = true;
+  $('agendaMsg').hidden = false;
+  $('agendaMsg').replaceChildren(text);
+  if (button) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = button;
+    b.onclick = () => Sync.signIn()
+      .then(() => { agendaCache.clear(); renderAgenda(); sync(); })
+      .catch(e => setStatus('연결 실패: ' + e.message));
+    $('agendaMsg').append(b);
+  }
+}
+
+function eventNode(ev, date) {
+  const [y, m, d] = date.split('-').map(Number);
+  const dayStart = new Date(y, m - 1, d), dayEnd = new Date(y, m - 1, d + 1);
+  const time = document.createElement('span'); time.className = 'etime';
+  if (ev.start.date) { time.textContent = '종일'; time.classList.add('allday'); }
+  else {
+    const s = new Date(ev.start.dateTime), e = new Date(ev.end.dateTime);
+    time.textContent = s < dayStart ? `~${hm(e)}` : e > dayEnd ? `${hm(s)}~` : +s === +e ? hm(s) : `${hm(s)}–${hm(e)}`;
+  }
+  const title = document.createElement('span'); title.className = 'etitle';
+  title.textContent = ev.summary || '(제목 없음)';
+  const a = document.createElement('a');
+  a.href = ev.htmlLink; a.target = '_blank'; a.rel = 'noopener';
+  a.append(time, title);
+  const li = document.createElement('li'); li.append(a);
+  return li;
+}
+
+async function renderAgenda() {
+  const date = selected, seq = ++agendaSeq;
+  if (date !== agendaDate) { agendaDate = date; agendaOpen = false; }
+  if (!Sync.clientId() || !Sync.token()) { $('agenda').hidden = true; return; }
+  if (!Sync.hasCalendar()) return agendaMessage('구글 캘린더 일정을 보려면 구글을 다시 연결해 주세요.', '다시 연결');
+  let cached = agendaCache.get(date);
+  if (!cached || Date.now() - cached.at > AGENDA_FRESH) {
+    if (!navigator.onLine) { if (!cached) return agendaMessage('오프라인이라 일정을 볼 수 없어요.'); }  // 오프라인이면 받아 둔 것을 그대로 보여줌
+    else {
+      try { cached = { at: Date.now(), items: await Sync.events(date) }; agendaCache.set(date, cached); }
+      catch (e) { if (seq === agendaSeq) agendaMessage('일정을 불러오지 못했어요: ' + e.message); return; }
+    }
+  }
+  if (seq !== agendaSeq) return;
+  const items = [...cached.items.filter(e => e.start.date), ...cached.items.filter(e => !e.start.date)];
+  if (!items.length) { $('agenda').hidden = true; return; }
+  const base = narrow() ? 3 : 5;
+  const shown = agendaOpen ? items : items.slice(0, base);
+  $('agendaList').replaceChildren(...shown.map(e => eventNode(e, date)));
+  $('agendaMsg').hidden = true;
+  $('agendaMore').hidden = items.length <= base;
+  $('agendaMore').textContent = agendaOpen ? '접기' : `+ ${items.length - base}개 더 보기`;
+  $('agenda').hidden = false;
+}
+$('agendaMore').onclick = () => { agendaOpen = !agendaOpen; renderAgenda(); };
+
 let renderSeq = 0;
 async function renderPanel() {
   const seq = ++renderSeq;
+  renderAgenda();
   const entry = await DB.get('entries', selected);
   if (seq !== renderSeq) return;
   const exists = entry && !entry.deleted;
@@ -311,6 +378,7 @@ $('settings').onclose = () => {
   else localStorage.removeItem('clientId');
   if (Sync.clientId()) Sync.loadGoogle().catch(() => {});
   sync();
+  renderAgenda();
 };
 $('disconnectBtn').onclick = () => { Sync.disconnect(); $('settings').close(); };
 $('viewer').onclick = () => $('viewer').close();
