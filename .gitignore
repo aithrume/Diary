@@ -1,0 +1,4 @@
+# 개인 일기는 GitHub에 올리지 않음
+*.zip
+diary-backup-*.json
+upload/
