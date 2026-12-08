@@ -511,6 +511,21 @@ $('importInput').onchange = async ev => {
 };
 
 addEventListener('beforeunload', e => { if (isDirtyDraft() || importing) e.preventDefault(); });
+// 자동 재연결: 연결이 시간이 지나 끊겼으면, 화면을 누를 때 동의 화면 없이 다시 연결
+// (구글 창은 사용자가 무언가를 누를 때만 띄울 수 있음. 실패하면 10분 동안은 다시 시도하지 않음)
+let reconnecting = false, quietFailedAt = 0;
+document.addEventListener('click', e => {
+  if (reconnecting || !Sync.clientId() || !Sync.expired() || !navigator.onLine) return;
+  if (Date.now() - quietFailedAt < 10 * 60 * 1000) return;
+  if (e.target.closest('#syncBtn, #agendaMsg button, #disconnectBtn')) return;  // 직접 연결하는 버튼
+  reconnecting = true;
+  setStatus('구글에 다시 연결하는 중…');
+  Sync.signIn(true)
+    .then(() => { agendaCache.clear(); sync(); renderAgenda(); })
+    .catch(() => { quietFailedAt = Date.now(); sync(); })
+    .finally(() => { reconnecting = false; });
+}, true);
+
 addEventListener('online', sync);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 

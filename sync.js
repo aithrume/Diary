@@ -13,6 +13,8 @@ const Sync = (() => {
   const clientId = () => (localStorage.getItem('clientId') || window.DIARY_CONFIG.clientId || '').trim();
   const saved = () => JSON.parse(localStorage.getItem('token') || 'null');
   const token = () => { const t = saved(); return t && t.expires > Date.now() ? t.value : null; };
+  // 구글이 거절한 토큰은 만료된 것으로 표시 (지우지 않아야 자동 재연결 대상이 됨)
+  const expireToken = () => { const t = saved(); if (t) localStorage.setItem('token', JSON.stringify({ ...t, expires: 0 })); };
 
   const loadGoogle = () => new Promise((ok, fail) => {
     if (window.google?.accounts) return ok();
@@ -24,12 +26,14 @@ const Sync = (() => {
   });
 
   // 로그인 창은 버튼을 눌렀을 때만 띄울 수 있습니다.
-  async function signIn() {
+  // quiet: 이미 허락한 권한으로 다시 받기만 함 (동의 화면 없이 창이 잠깐 떴다 닫힘)
+  async function signIn(quiet = false) {
     await loadGoogle();
     await new Promise((ok, fail) => {
       google.accounts.oauth2.initTokenClient({
         client_id: clientId(),
         scope: SCOPE,
+        ...(quiet && { prompt: '' }),
         callback: r => {
           if (r.error) return fail(new Error(r.error));
           localStorage.setItem('token', JSON.stringify({
@@ -44,7 +48,7 @@ const Sync = (() => {
 
   async function call(url, options = {}) {
     const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: 'Bearer ' + token() } });
-    if (res.status === 401) { localStorage.removeItem('token'); throw new Error('다시 연결해 주세요'); }
+    if (res.status === 401) { expireToken(); throw new Error('다시 연결해 주세요'); }
     if (!res.ok) throw new Error('드라이브 오류 ' + res.status);
     return res;
   }
@@ -175,7 +179,7 @@ const Sync = (() => {
 
   async function calendarGet(url) {
     const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token() } });
-    if (res.status === 401) { localStorage.removeItem('token'); throw new Error('다시 연결해 주세요'); }
+    if (res.status === 401) { expireToken(); throw new Error('다시 연결해 주세요'); }
     if (!res.ok) throw new Error('캘린더 오류 ' + res.status);
     return res.json();
   }
@@ -218,5 +222,8 @@ const Sync = (() => {
     localStorage.removeItem('token');
   }
 
-  return { clientId, token, signIn, syncAll, photo, disconnect, loadGoogle, merge, hasCalendar, events };
+  // 예전에 연결했다가 시간이 지나 끊긴 상태 (연결 해제를 누른 경우는 아님)
+  const expired = () => !!saved() && !token();
+
+  return { clientId, token, expired, signIn, syncAll, photo, disconnect, loadGoogle, merge, hasCalendar, events };
 })();
