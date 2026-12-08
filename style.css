@@ -127,3 +127,8 @@ body:not(.listview) #list{display:none}
   .ldate small{font-size:6.2pt}
   .ldate strong{font-size:8.9pt}
 }
+/* 좌우로 넘겨 날짜를 바꿀 때 살짝 밀려 들어오는 효과 */
+@keyframes slideL{from{opacity:.3;transform:translateX(40px)}to{opacity:1;transform:none}}
+@keyframes slideR{from{opacity:.3;transform:translateX(-40px)}to{opacity:1;transform:none}}
+.content.slide-l>*{animation:slideL .2s ease-out}
+.content.slide-r>*{animation:slideR .2s ease-out}

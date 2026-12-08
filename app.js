@@ -215,6 +215,34 @@ async function select(date) {
   document.querySelector('.content').scrollTop = 0;
 }
 
+// 폰·태블릿: 일기 화면을 왼쪽으로 넘기면 다음 날, 오른쪽으로 넘기면 전날 (쓰는 중에는 꺼 둠)
+async function moveDay(step) {
+  const [y, m, d] = selected.split('-').map(Number);
+  const next = key(new Date(y, m - 1, d + step));
+  if (!leaveOk()) return;
+  draft = null;
+  if (next.slice(0, 7) !== selected.slice(0, 7)) await showMonth(next.slice(0, 7));
+  await select(next);
+  const c = document.querySelector('.content');
+  c.classList.remove('slide-l', 'slide-r');
+  void c.offsetWidth;  // 애니메이션을 처음부터 다시
+  c.classList.add(step > 0 ? 'slide-l' : 'slide-r');
+}
+let swipe = null;
+$('panel').addEventListener('touchstart', e => {
+  const t = e.touches[0];
+  swipe = e.touches.length === 1 && !draft ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+}, { passive: true });
+$('panel').addEventListener('touchend', e => {
+  if (!swipe || draft) return;
+  const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  const quick = Date.now() - swipe.at < 700;
+  swipe = null;
+  // 충분히 가로로, 빠르게 넘겼을 때만 (세로 스크롤·글자 선택과 구분)
+  if (!quick || Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || getSelection().toString()) return;
+  moveDay(dx < 0 ? 1 : -1);
+}, { passive: true });
+
 // 휴대폰의 뒤로 가기 버튼으로 달력에 돌아오기
 addEventListener('popstate', () => {
   if (!document.body.classList.contains('open')) return;
