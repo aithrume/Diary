@@ -183,9 +183,12 @@ function eventNode(ev, date) {
   }
   const title = document.createElement('span'); title.className = 'etitle';
   title.textContent = ev.summary || '(제목 없음)';
+  const dot = document.createElement('span'); dot.className = 'edot';  // 구글 캘린더와 같은 캘린더 색
+  dot.style.background = ev.color || 'var(--accent)';
+  dot.title = ev.calendar || '';
   const a = document.createElement('a');
   a.href = ev.htmlLink; a.target = '_blank'; a.rel = 'noopener';
-  a.append(time, title);
+  a.append(dot, time, title);
   const li = document.createElement('li'); li.append(a);
   return li;
 }

@@ -1,9 +1,10 @@
 // 구글 드라이브 동기화. 앱 전용 숨김 폴더(appDataFolder)만 접근합니다.
 const Sync = (() => {
   const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-  const CAL_SCOPE = 'https://www.googleapis.com/auth/calendar.events.readonly';  // 일정 읽기만
-  const SCOPE = DRIVE_SCOPE + ' ' + CAL_SCOPE;
-  const CAL_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+  const CAL_SCOPES = ['https://www.googleapis.com/auth/calendar.events.readonly',  // 일정 읽기만
+    'https://www.googleapis.com/auth/calendar.calendarlist.readonly'];             // 캘린더 목록 읽기만
+  const SCOPE = [DRIVE_SCOPE, ...CAL_SCOPES].join(' ');
+  const CAL_API = 'https://www.googleapis.com/calendar/v3';
   const API = 'https://www.googleapis.com/drive/v3/files';
   const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
   const CONFLICT = '\n\n----- 다른 기기에서 쓴 내용 -----\n';
@@ -170,9 +171,28 @@ const Sync = (() => {
   }
 
   // 사용자가 캘린더 권한을 허락했는지 (예전에 연결한 기기는 다시 연결해야 함)
-  const hasCalendar = () => !!token() && (saved().scope || '').split(' ').includes(CAL_SCOPE);
+  const hasCalendar = () => !!token() && CAL_SCOPES.every(x => (saved().scope || '').split(' ').includes(x));
 
-  // 기본 캘린더에서 그날(이 기기의 시간대 기준) 일정을 시간순으로 가져옵니다.
+  async function calendarGet(url) {
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token() } });
+    if (res.status === 401) { localStorage.removeItem('token'); throw new Error('다시 연결해 주세요'); }
+    if (!res.ok) throw new Error('캘린더 오류 ' + res.status);
+    return res.json();
+  }
+
+  // 내 캘린더: 직접 쓸 수 있는 캘린더만 (공휴일·남이 공유한 읽기 전용·생일 제외. Tasks는 원래 목록에 없음)
+  let calendars = null, calendarsAt = 0;
+  async function myCalendars() {
+    if (calendars && Date.now() - calendarsAt < 3600 * 1000) return calendars;
+    const q = new URLSearchParams({ minAccessRole: 'writer', maxResults: '250',
+      fields: 'items(id,summary,summaryOverride,backgroundColor,primary,deleted)' });
+    const { items = [] } = await calendarGet(`${CAL_API}/users/me/calendarList?${q}`);
+    calendars = items.filter(c => !c.deleted && !/#(contacts|holiday|weeknum)@/.test(c.id));
+    calendarsAt = Date.now();
+    return calendars;
+  }
+
+  // 그날(이 기기의 시간대 기준) 일정을 모든 내 캘린더에서 모아 종일 → 시간순으로 정렬
   async function events(date) {
     const [y, m, d] = date.split('-').map(Number);
     const q = new URLSearchParams({
@@ -180,10 +200,16 @@ const Sync = (() => {
       singleEvents: 'true', orderBy: 'startTime', maxResults: '100',
       fields: 'items(id,status,summary,start,end,htmlLink)',
     });
-    const res = await fetch(`${CAL_API}?${q}`, { headers: { Authorization: 'Bearer ' + token() } });
-    if (res.status === 401) { localStorage.removeItem('token'); throw new Error('다시 연결해 주세요'); }
-    if (!res.ok) throw new Error('캘린더 오류 ' + res.status);
-    return ((await res.json()).items || []).filter(e => e.status !== 'cancelled');
+    const cals = await myCalendars();
+    const results = await Promise.allSettled(cals.map(async c => {
+      const { items = [] } = await calendarGet(`${CAL_API}/calendars/${encodeURIComponent(c.id)}/events?${q}`);
+      return items.filter(e => e.status !== 'cancelled')
+        .map(e => ({ ...e, color: c.backgroundColor, calendar: c.summaryOverride || c.summary }));
+    }));
+    const failed = results.filter(r => r.status === 'rejected');
+    if (failed.length && failed.length === results.length) throw failed[0].reason;  // 하나라도 되면 된 것만 보여줌
+    const start = e => e.start.date ? '0' + e.start.date : '1' + new Date(e.start.dateTime).toISOString();
+    return results.flatMap(r => r.value || []).sort((a, b) => start(a).localeCompare(start(b)));
   }
 
   function disconnect() {
