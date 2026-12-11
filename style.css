@@ -137,6 +137,9 @@ body:not(.memoview) .memoview-only, body:not(.memoview) #memoList{display:none!i
 body.memoview #grid, body.memoview .week, body.memoview #list, body.memoview #monthPick, body.memoview #today{display:none!important}
 body.memoview .cal-nav{justify-content:space-between}
 body:not(.memo-mode) .memo-only{display:none!important}
+#memoPick{text-align:center;color:var(--sub)}
+body:not(.memo-blank) #memoPick{display:none!important}
+body.memo-blank .content > :not(#memoPick), body.memo-blank #readActions{display:none!important}
 body.memo-mode #agenda, body.memo-mode #past, body.memo-mode #empty{display:none!important}
 #memoList{flex:1;overflow-y:auto;position:relative;margin:0 -10px;padding-bottom:24px;font-size:10pt}
 .mitem .lbody{gap:1px}

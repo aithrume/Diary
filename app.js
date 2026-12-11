@@ -168,15 +168,18 @@ function applyView() {
 }
 
 async function setView(v) {
-  if (v !== 'memo' && memoId) {  // 메모를 보다가 일기 보기로 가면 오른쪽도 그날 일기로
+  // 일기 ↔ 메모를 오갈 때 오른쪽도 바꿈: 메모 보기는 빈 화면에서 시작, 일기 보기는 고른 날의 일기
+  const switching = (v === 'memo') !== (view === 'memo');
+  if (switching) {
     if (!leaveOk()) return;
     draft = null; memoId = null;
-    renderPanel();
+    $('memoList').querySelector('.selected')?.classList.remove('selected');
   }
   view = v;
   localStorage.setItem('view', v);
   if (v !== 'memo') localStorage.setItem('dayView', v);
   applyView();
+  if (switching) renderPanel();
   if (v === 'memo') return renderMemos();
   const k = $('monthPick').value || selected.slice(0, 7);
   if (v === 'list') await renderList();
@@ -367,8 +370,11 @@ $('agendaMore').onclick = () => { agendaOpen = !agendaOpen; renderAgenda(); };
 let renderSeq = 0;
 async function renderPanel() {
   const seq = ++renderSeq;
+  const blank = view === 'memo' && !memoId;  // 메모 보기인데 아직 고른 메모가 없음
   document.body.classList.toggle('memo-mode', !!memoId);
+  document.body.classList.toggle('memo-blank', blank);
   if (memoId) return renderMemoPanel(seq);
+  if (blank) { $('dateTitle').textContent = '메모'; return; }
   $('eText').placeholder = '오늘 하루는 어땠나요?';
   renderAgenda();
   const entry = await DB.get('entries', selected);
@@ -610,6 +616,7 @@ async function startMemoEdit(id, isNew = false) {
   (draft.isNew ? $('eTitle') : $('eText')).focus();
 }
 
+$('memoPickNew').onclick = () => $('newMemo').click();
 $('newMemo').onclick = async () => {
   if (!leaveOk()) return;
   draft = null;
