@@ -368,6 +368,24 @@ async function renderAgenda() {
 $('agendaMore').onclick = () => { agendaOpen = !agendaOpen; renderAgenda(); };
 
 let renderSeq = 0;
+// 한 날짜 안에서 글을 나누는 줄. 텍스트로 저장되므로 다른 기기·백업에서도 그대로 보이고, 수정 화면에서 지우면 합쳐짐
+const PIECE = '────────';
+function showText(el, text) {
+  const parts = text.split(new RegExp(`\n*^${PIECE}$\n*`, 'm'));
+  el.replaceChildren();
+  parts.forEach((part, i) => {
+    if (i) {
+      const hr = document.createElement('hr'); hr.className = 'piece-line'; el.append(hr);
+      const m = part.match(/^【(.+)】\n?/);  // 첫 줄이 【제목】이면 소제목으로
+      if (m) {
+        const h = document.createElement('h4'); h.className = 'piece-title'; h.textContent = m[1];
+        el.append(h); part = part.slice(m[0].length);
+      }
+    }
+    el.append(document.createTextNode(part));
+  });
+}
+
 async function renderPanel() {
   const seq = ++renderSeq;
   const blank = view === 'memo' && !memoId;  // 메모 보기인데 아직 고른 메모가 없음
@@ -390,7 +408,7 @@ async function renderPanel() {
   if (draft) return renderDraftPhotos();
   if (!exists) return;
   $('rTitle').textContent = entry.title;
-  $('rText').textContent = entry.text;
+  showText($('rText'), entry.text);
   const nodes = await Promise.all(entry.photos.map(id => photoNode(id)));
   if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
 }
@@ -411,7 +429,7 @@ async function renderPast(seq) {
     go.onclick = () => goDate(e.date);
     item.append(go);
     if (e.title) { const t = document.createElement('h4'); t.textContent = e.title; item.append(t); }
-    const text = document.createElement('p'); text.className = 'past-text'; text.textContent = e.text;
+    const text = document.createElement('div'); text.className = 'past-text'; showText(text, e.text);
     const photos = document.createElement('div'); photos.className = 'past-photos';
     photos.append(...await Promise.all(e.photos.map(id => photoNode(id))));
     item.append(text, photos);
@@ -640,7 +658,7 @@ async function renderMemoPanel(seq) {
   if (draft) return renderDraftPhotos();
   $('pinBtn').textContent = m.pinned ? '고정 해제' : '📌 고정';
   $('rTitle').textContent = m.title;
-  $('rText').textContent = m.text;
+  showText($('rText'), m.text);
   $('rMeta').textContent = `만든 날 ${dayText(m.createdAt || m.updatedAt)} · 고친 날 ${dayText(m.updatedAt)}`;
   const nodes = await Promise.all(m.photos.map(id => photoNode(id)));
   if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
@@ -697,9 +715,10 @@ $('toDiaryOk').onclick = async () => {
   if (!m || m.deleted) return;
   const prev = await DB.get('entries', date);
   const has = prev && !prev.deleted;
-  const memoPart = (has && m.title && m.title !== prev.title ? m.title + '\n' : '') + m.text;
+  // 그날 일기가 있으면 구분선 아래에 따로 쓴 글처럼 붙임 (메모 제목은 소제목으로)
+  const memoPart = (m.title ? `【${m.title}】\n` : '') + m.text.trim();
   const entry = has
-    ? { date, title: prev.title || m.title, text: prev.text + '\n\n----- 메모에서 옮김 -----\n' + memoPart,
+    ? { date, title: prev.title || m.title, text: prev.text.trimEnd() + `\n\n${PIECE}\n` + memoPart,
         photos: [...new Set([...prev.photos, ...m.photos])] }
     : { date, title: m.title, text: m.text, photos: [...m.photos] };
   await DB.put('entries', { ...entry, deleted: false, updatedAt: Date.now(), hash: prev?.hash, dirty: true });

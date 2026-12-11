@@ -48,6 +48,9 @@ button:disabled{opacity:.5}
 textarea{resize:vertical}
 #rText,#eText{line-height:1.5} /* 일기 줄 간격 */
 #rText{white-space:pre-wrap;overflow-wrap:anywhere}
+/* 한 날짜 안에 이어 쓴 글(메모에서 옮긴 글 등)을 따로 쓴 글처럼 구분 */
+.piece-line{border:0;border-top:1px dashed var(--line,#555);margin:22px 0 14px}
+.piece-title{margin:0 0 6px;font-size:1rem}
 #rPhotos .photo{margin-top:12px}
 #rPhotos img{display:block;width:100%;height:auto;max-height:75vh;object-fit:contain;border-radius:8px;cursor:pointer}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-bottom:10px}
