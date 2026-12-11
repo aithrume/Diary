@@ -166,4 +166,5 @@ body.memo-mode #agenda, body.memo-mode #past, body.memo-mode #empty{display:none
 /* PC 전용 글꼴: 프리텐다드 (못 받으면 맑은 고딕) */
 @media (hover:hover) and (pointer:fine){
   body{font-family:"Pretendard Variable",Pretendard,system-ui,"Malgun Gothic",sans-serif}
+  #rText,#eText,.past-text{font-size:10pt} /* 일기 본문만 한 단계(1pt) 크게, 태블릿과 같게 */
 }
