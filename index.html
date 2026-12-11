@@ -66,6 +66,7 @@
         <h3 id="rTitle"></h3>
         <div id="rText"></div>
         <div id="rPhotos"></div>
+        <ul id="rFiles" class="files"></ul>
         <p id="rMeta" class="hint memo-only"></p>
       </article>
 
@@ -73,9 +74,15 @@
         <input id="eTitle" placeholder="제목 (선택)" maxlength="100">
         <textarea id="eText" rows="14" placeholder="오늘 하루는 어땠나요?"></textarea>
         <div id="ePhotos" class="photos"></div>
-        <label class="file">📷 사진 추가
-          <input type="file" id="photoInput" accept="image/*" multiple hidden>
-        </label>
+        <ul id="eFiles" class="files"></ul>
+        <div class="row">
+          <label class="file">📷 사진 추가
+            <input type="file" id="photoInput" accept="image/*" multiple hidden>
+          </label>
+          <label class="file">📎 파일 추가
+            <input type="file" id="fileInput" multiple hidden>
+          </label>
+        </div>
         <div class="row">
           <button type="submit" class="primary" id="saveBtn">저장</button>
           <button type="button" id="cancelBtn">취소</button>

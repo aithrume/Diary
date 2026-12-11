@@ -113,7 +113,7 @@ function listItem(e) {
   date.append(w, n);
   // 제목이 없으면 본문 첫 줄을 제목처럼 보여줌
   const lines = e.text.trim().split('\n');
-  const titleText = e.title || lines.shift() || (e.photos.length ? '사진' : '');
+  const titleText = e.title || lines.shift() || (e.photos.length ? '사진' : e.files?.length ? e.files[0].name : '');
   const body = document.createElement('span'); body.className = 'lbody';
   const title = document.createElement('strong'); title.className = 'ltitle'; title.textContent = titleText;
   const snip = document.createElement('span'); snip.className = 'lsnip';
@@ -274,6 +274,44 @@ addEventListener('popstate', () => {
   renderPanel();
 });
 
+// ───── 첨부 파일: 원본 그대로 저장. 다른 기기에서는 열 때 드라이브에서 받아 옴 ─────
+const FILE_LIMIT = 20 * 1024 * 1024;
+const sizeText = n => n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1024 / 1024).toFixed(1) + 'MB';
+const pcLike = () => matchMedia('(hover:hover) and (pointer:fine)').matches;
+
+async function openFile(f) {
+  setStatus(`${f.name} 여는 중…`);
+  const blob = await Sync.file(f.id, f.type).catch(() => null);
+  if (!blob) { setStatus(''); return alert('이 기기에 없는 파일이에요. 구글에 연결한 뒤 다시 눌러 주세요.'); }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  // PC에서 PDF·그림·글자 파일은 새 탭으로 보기, 그 밖(폰 포함)은 내려받아 다른 앱으로 열기
+  if (pcLike() && /^(application\/pdf|image\/|text\/)/.test(f.type)) a.target = '_blank';
+  else a.download = f.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
+  setStatus('');
+}
+
+function fileNodes(files = [], onRemove) {
+  return files.map(f => {
+    const li = document.createElement('li');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'fopen';
+    const name = document.createElement('span'); name.className = 'fname'; name.textContent = '📎 ' + f.name;
+    const size = document.createElement('span'); size.className = 'fsize'; size.textContent = sizeText(f.size);
+    b.append(name, size);
+    b.onclick = () => openFile(f);
+    li.append(b);
+    if (onRemove) {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'fdel'; x.textContent = '✕';
+      x.setAttribute('aria-label', f.name + ' 빼기'); x.onclick = () => onRemove(f);
+      li.append(x);
+    }
+    return li;
+  });
+}
+
 const urls = new Map();
 async function photoNode(id, onRemove) {
   const box = document.createElement('div'); box.className = 'photo';
@@ -409,6 +447,7 @@ async function renderPanel() {
   if (!exists) return;
   $('rTitle').textContent = entry.title;
   showText($('rText'), entry.text);
+  $('rFiles').replaceChildren(...fileNodes(entry.files));
   const nodes = await Promise.all(entry.photos.map(id => photoNode(id)));
   if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
 }
@@ -432,7 +471,8 @@ async function renderPast(seq) {
     const text = document.createElement('div'); text.className = 'past-text'; showText(text, e.text);
     const photos = document.createElement('div'); photos.className = 'past-photos';
     photos.append(...await Promise.all(e.photos.map(id => photoNode(id))));
-    item.append(text, photos);
+    const files = document.createElement('ul'); files.className = 'files'; files.append(...fileNodes(e.files));
+    item.append(text, files, photos);
     return item;
   }));
   if (seq !== renderSeq || date !== selected || draft) return;
@@ -447,7 +487,13 @@ async function renderDraftPhotos() {
     current.changed = true;
     renderDraftPhotos();
   })));
-  if (draft === current) $('ePhotos').replaceChildren(...nodes);
+  if (draft !== current) return;
+  $('ePhotos').replaceChildren(...nodes);
+  $('eFiles').replaceChildren(...fileNodes(current.files, f => {
+    current.files = current.files.filter(x => x.id !== f.id);
+    current.changed = true;
+    renderDraftPhotos();
+  }));
 }
 
 async function startEdit() {
@@ -455,7 +501,7 @@ async function startEdit() {
   const e = await DB.get('entries', date);
   if (date !== selected) return;
   const live = e && !e.deleted ? e : { title: '', text: '', photos: [] };
-  draft = { date, photos: [...live.photos], origTitle: live.title, origText: live.text,
+  draft = { date, photos: [...live.photos], files: [...(live.files || [])], origTitle: live.title, origText: live.text,
     baseUpdatedAt: e?.updatedAt ?? null, changed: false };
   $('eTitle').value = live.title;
   $('eText').value = live.text;
@@ -495,13 +541,33 @@ $('photoInput').onchange = async ev => {
   if (draft === current) renderDraftPhotos();
 };
 
+$('fileInput').onchange = async ev => {
+  const current = draft, files = [...ev.target.files];
+  ev.target.value = '';
+  const big = files.filter(f => f.size > FILE_LIMIT);
+  busy = true; $('saveBtn').disabled = true;
+  let failed = 0;
+  for (const f of files.filter(f => f.size <= FILE_LIMIT)) {
+    try {
+      const id = crypto.randomUUID();
+      await DB.put('files', { id, blob: new Blob([f], { type: f.type }) });
+      current.files.push({ id, name: f.name, type: f.type || 'application/octet-stream', size: f.size });
+      current.changed = true;
+    } catch { failed++; }
+  }
+  busy = false; $('saveBtn').disabled = false;
+  if (big.length) alert(`20MB보다 큰 파일은 넣을 수 없어요:\n${big.map(f => f.name).join('\n')}`);
+  if (failed) alert(`파일 ${failed}개는 저장하지 못했어요. 기기 저장 공간을 확인해 주세요.`);
+  if (draft === current) renderDraftPhotos();
+};
+
 $('editor').onsubmit = async ev => {
   ev.preventDefault();
   if (busy || !draft) return;
   if (draft.memo) return saveMemo();
   let entry = { date: draft.date, title: $('eTitle').value.trim(), text: $('eText').value,
-    photos: draft.photos, deleted: false, updatedAt: Date.now() };
-  if (!entry.title && !entry.text.trim() && !entry.photos.length) return alert('내용을 입력해 주세요.');
+    photos: draft.photos, files: draft.files, deleted: false, updatedAt: Date.now() };
+  if (!entry.title && !entry.text.trim() && !entry.photos.length && !entry.files.length) return alert('내용을 입력해 주세요.');
   try {
     const prev = await DB.get('entries', draft.date);
     // 편집하는 사이 동기화로 내용이 바뀌었으면 합쳐서 보존
@@ -529,7 +595,7 @@ $('deleteBtn').onclick = async () => {
   if (memoId) return deleteMemo();
   if (!confirm('이 날의 일기를 삭제할까요? 되돌릴 수 없어요.')) return;
   const prev = await DB.get('entries', selected);
-  await DB.put('entries', { date: selected, title: '', text: '', photos: [], deleted: true,
+  await DB.put('entries', { date: selected, title: '', text: '', photos: [], files: [], deleted: true,
     updatedAt: Date.now(), hash: prev?.hash, dirty: true });
   await renderCalendar(); await renderPanel();
   sync();
@@ -556,7 +622,7 @@ function memoItem(m) {
   const lines = m.text.trim().split('\n');
   const body = document.createElement('span'); body.className = 'lbody';
   const title = document.createElement('strong'); title.className = 'ltitle';
-  title.textContent = m.title || lines.shift() || (m.photos.length ? '사진' : '(빈 메모)');
+  title.textContent = m.title || lines.shift() || (m.photos.length ? '사진' : m.files?.length ? m.files[0].name : '(빈 메모)');
   if (m.pinned) title.dataset.pin = '📌 ';
   const snip = document.createElement('span'); snip.className = 'lsnip';
   snip.textContent = (m.title ? m.text : lines.join(' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -625,7 +691,7 @@ async function startMemoEdit(id, isNew = false) {
   const m = isNew ? null : await DB.get('memos', id);
   if (id !== memoId) return;
   const live = m && !m.deleted ? m : { title: '', text: '', photos: [] };
-  draft = { memo: true, id, isNew: !m || !!m.deleted, photos: [...live.photos], origTitle: live.title,
+  draft = { memo: true, id, isNew: !m || !!m.deleted, photos: [...live.photos], files: [...(live.files || [])], origTitle: live.title,
     origText: live.text, baseUpdatedAt: m?.updatedAt ?? null, changed: false };
   $('eTitle').value = live.title;
   $('eText').value = live.text;
@@ -660,15 +726,16 @@ async function renderMemoPanel(seq) {
   $('rTitle').textContent = m.title;
   showText($('rText'), m.text);
   $('rMeta').textContent = `만든 날 ${dayText(m.createdAt || m.updatedAt)} · 고친 날 ${dayText(m.updatedAt)}`;
+  $('rFiles').replaceChildren(...fileNodes(m.files));
   const nodes = await Promise.all(m.photos.map(id => photoNode(id)));
   if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
 }
 
 async function saveMemo() {
   const d = draft;
-  let memo = { id: d.id, title: $('eTitle').value.trim(), text: $('eText').value, photos: d.photos,
+  let memo = { id: d.id, title: $('eTitle').value.trim(), text: $('eText').value, photos: d.photos, files: d.files,
     deleted: false, updatedAt: Date.now() };
-  if (!memo.title && !memo.text.trim() && !memo.photos.length) return alert('내용을 입력해 주세요.');
+  if (!memo.title && !memo.text.trim() && !memo.photos.length && !memo.files.length) return alert('내용을 입력해 주세요.');
   try {
     const prev = await DB.get('memos', d.id);
     const live = prev && !prev.deleted;
@@ -689,7 +756,7 @@ async function saveMemo() {
 async function deleteMemo() {
   if (!confirm('이 메모를 삭제할까요? 되돌릴 수 없어요.')) return;
   const prev = await DB.get('memos', memoId);
-  await DB.put('memos', { id: memoId, title: '', text: '', photos: [], pinned: false, deleted: true,
+  await DB.put('memos', { id: memoId, title: '', text: '', photos: [], files: [], pinned: false, deleted: true,
     updatedAt: Date.now(), hash: prev?.hash, dirty: true });
   await renderMemos();
   closeMemo();
@@ -719,12 +786,13 @@ $('toDiaryOk').onclick = async () => {
   const memoPart = (m.title ? `【${m.title}】\n` : '') + m.text.trim();
   const entry = has
     ? { date, title: prev.title || m.title, text: prev.text.trimEnd() + `\n\n${PIECE}\n` + memoPart,
-        photos: [...new Set([...prev.photos, ...m.photos])] }
-    : { date, title: m.title, text: m.text, photos: [...m.photos] };
+        photos: [...new Set([...prev.photos, ...m.photos])],
+        files: [...new Map([...(prev.files || []), ...(m.files || [])].map(f => [f.id, f])).values()] }
+    : { date, title: m.title, text: m.text, photos: [...m.photos], files: [...(m.files || [])] };
   await DB.put('entries', { ...entry, deleted: false, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
   if (confirm('일기에 옮겼어요. 이 메모는 지울까요?\n(취소를 누르면 메모도 그대로 남아요)')) {
     // 사진은 일기에서 계속 쓰므로 메모만 지움
-    await DB.put('memos', { id: m.id, title: '', text: '', photos: [], pinned: false, deleted: true,
+    await DB.put('memos', { id: m.id, title: '', text: '', photos: [], files: [], pinned: false, deleted: true,
       updatedAt: Date.now(), hash: m.hash, dirty: true });
   }
   memoId = null;
@@ -822,7 +890,7 @@ function resultNode(e, re) {
     const [y, m, d] = e.date.split('-').map(Number);
     date.textContent = new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
   }
-  date.textContent += e.photos.length ? ` · 사진 ${e.photos.length}` : '';
+  date.textContent += (e.photos.length ? ` · 사진 ${e.photos.length}` : '') + (e.files?.length ? ` · 파일 ${e.files.length}` : '');
   b.append(date);
   if (e.title) { const t = document.createElement('strong'); t.append(...(re ? highlight(e.title, re) : [e.title])); b.append(t); }
   const s = document.createElement('span'); s.className = 'snip';
@@ -850,7 +918,7 @@ async function runSearch() {
   const entries = (await DB.all('entries')).sort((a, b) => b.date.localeCompare(a.date));
   if (seq !== searchSeq) return;
   const hits = [...memos, ...entries].filter(e => !e.deleted && (!photoOnly || e.photos.length) &&
-    words.every(w => (e.title + '\n' + e.text).toLowerCase().includes(w)));
+    words.every(w => [e.title, e.text, ...(e.files || []).map(f => f.name)].join('\n').toLowerCase().includes(w)));
   const re = words.length ? new RegExp(`(${words.map(escapeRe).join('|')})`, 'gi') : null;
   $('qInfo').textContent = !hits.length ? '찾는 일기나 메모가 없어요.'
     : `${hits.length}건` + (hits.length > SEARCH_LIMIT ? ` (최근 ${SEARCH_LIMIT}건만 보여요)` : '');
@@ -878,8 +946,13 @@ $('exportBtn').onclick = async () => {
     const blob = await Sync.photo(id).catch(() => null);
     if (blob) photos[id] = await toDataUrl(blob); else missing++;
   }
+  const files = {};
+  for (const f of new Map([...entries, ...memos].flatMap(e => e.files || []).map(f => [f.id, f])).values()) {
+    const blob = await Sync.file(f.id, f.type).catch(() => null);
+    if (blob) files[f.id] = await toDataUrl(blob); else missing++;
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ entries, memos, photos })], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ entries, memos, photos, files })], { type: 'application/json' }));
   a.download = `diary-backup-${key(new Date())}.json`;
   a.click();
   if (missing) alert(`사진 ${missing}장은 이 기기에 없어 백업에서 빠졌어요. 구글에 연결한 뒤 다시 내보내 주세요.`);
@@ -887,20 +960,23 @@ $('exportBtn').onclick = async () => {
 
 async function importFile(file) {
   const data = JSON.parse(await file.text());
+  for (const [id, url] of Object.entries(data.files || {})) {  // 예전 백업에는 첨부 파일이 없음
+    if (url.startsWith('data:')) await DB.put('files', { id, blob: await (await fetch(url)).blob() });
+  }
   for (const [id, url] of Object.entries(data.photos)) {
     if (!url.startsWith('data:image/')) continue;
     await DB.put('photos', { id, blob: await (await fetch(url)).blob() });
   }
   for (const e of data.entries) {
     const prev = await DB.get('entries', e.date);
-    const incoming = { date: e.date, title: e.title, text: e.text, photos: e.photos, deleted: false, updatedAt: e.updatedAt };
+    const incoming = { date: e.date, title: e.title, text: e.text, photos: e.photos, files: e.files || [], deleted: false, updatedAt: e.updatedAt };
     const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
     await DB.put('entries', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
   }
   const memos = data.memos || [];  // 예전 백업 파일에는 메모가 없음
   for (const m of memos) {
     const prev = await DB.get('memos', m.id);
-    const incoming = { id: m.id, title: m.title, text: m.text, photos: m.photos, pinned: !!m.pinned,
+    const incoming = { id: m.id, title: m.title, text: m.text, photos: m.photos, files: m.files || [], pinned: !!m.pinned,
       createdAt: m.createdAt, deleted: false, updatedAt: m.updatedAt };
     const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
     await DB.put('memos', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });

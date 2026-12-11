@@ -1,10 +1,10 @@
 // 기기 안 저장소(IndexedDB). 인터넷이 없어도 일기를 읽고 쓸 수 있습니다.
-// 버전 2: 메모(memos) 칸 추가. 이미 있는 일기·사진 칸은 그대로 둡니다.
+// 버전 2: 메모(memos) 칸, 버전 3: 첨부 파일(files) 칸 추가. 이미 있는 칸은 그대로 둡니다.
 const DB = (() => {
-  const STORES = [['entries', 'date'], ['photos', 'id'], ['memos', 'id']];
+  const STORES = [['entries', 'date'], ['photos', 'id'], ['memos', 'id'], ['files', 'id']];
   let handle;
   const open = () => handle ||= new Promise((ok, fail) => {
-    const req = indexedDB.open('my-diary', 2);
+    const req = indexedDB.open('my-diary', 3);
     req.onupgradeneeded = () => {
       for (const [name, keyPath] of STORES) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath });

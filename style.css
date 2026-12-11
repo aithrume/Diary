@@ -151,3 +151,11 @@ body.memo-mode #agenda, body.memo-mode #past, body.memo-mode #empty{display:none
 #rMeta{margin-top:16px}
 #readActions{flex-wrap:nowrap}
 @media (hover:hover) and (pointer:fine){ #memoList{font-size:9pt} }
+/* 첨부 파일 */
+.files{list-style:none;margin:10px 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.files:empty{display:none}
+.files li{display:flex;gap:6px;align-items:center}
+.files .fopen{flex:1;justify-content:flex-start;text-align:left;gap:8px;overflow:hidden}
+.files .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.files .fsize{color:var(--sub);font-size:.8rem;flex:none}
+.files .fdel{width:42px;flex:none;padding:0}
