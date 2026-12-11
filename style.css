@@ -132,3 +132,16 @@ body:not(.listview) #list{display:none}
 @keyframes slideR{from{opacity:.3;transform:translateX(-40px)}to{opacity:1;transform:none}}
 .content.slide-l>*{animation:slideL .2s ease-out}
 .content.slide-r>*{animation:slideR .2s ease-out}
+/* 메모 보기 */
+body:not(.memoview) .memoview-only, body:not(.memoview) #memoList{display:none!important}
+body.memoview #grid, body.memoview .week, body.memoview #list, body.memoview #monthPick, body.memoview #today{display:none!important}
+body.memoview .cal-nav{justify-content:space-between}
+body:not(.memo-mode) .memo-only{display:none!important}
+body.memo-mode #agenda, body.memo-mode #past, body.memo-mode #empty{display:none!important}
+#memoList{flex:1;overflow-y:auto;position:relative;margin:0 -10px;padding-bottom:24px;font-size:10pt}
+.mitem .lbody{gap:1px}
+.mitem .ltitle::before{content:attr(data-pin)}
+.mmeta{font-size:.8rem;color:var(--sub)}
+#rMeta{margin-top:16px}
+#readActions{flex-wrap:nowrap}
+@media (hover:hover) and (pointer:fine){ #memoList{font-size:9pt} }

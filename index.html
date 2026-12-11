@@ -23,13 +23,16 @@
       <div class="viewsw" role="group" aria-label="보기 방식">
         <button id="viewCal" aria-label="달력으로 보기" title="달력">📅</button>
         <button id="viewList" aria-label="목록으로 보기" title="목록">☰</button>
+        <button id="viewMemo" aria-label="메모 보기" title="메모">📝</button>
       </div>
       <input type="month" id="monthPick" aria-label="연월로 이동">
       <button id="today">오늘</button>
+      <button id="newMemo" class="primary memoview-only">＋ 새 메모</button>
     </div>
     <div class="week"><span class="sun">일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span class="sat">토</span></div>
     <div id="grid"></div>
     <div id="list" aria-label="일기 목록"></div>
+    <div id="memoList" aria-label="메모 목록"></div>
   </aside>
   <div id="splitter" role="separator" aria-orientation="vertical" aria-label="달력 너비 조절" tabindex="0" title="끌어서 달력 크기 조절 (두 번 누르면 원래대로)"></div>
 
@@ -38,6 +41,8 @@
       <button id="closeBtn" aria-label="달력으로">✕</button>
       <h2 id="dateTitle"></h2>
       <div id="readActions" class="row" hidden>
+        <button id="pinBtn" class="memo-only"></button>
+        <button id="toDiaryBtn" class="memo-only" title="이 메모를 특정 날짜의 일기로 옮기기">일기로</button>
         <button id="editBtn" class="primary">수정</button>
         <button id="deleteBtn" class="danger">삭제</button>
       </div>
@@ -57,6 +62,7 @@
         <h3 id="rTitle"></h3>
         <p id="rText"></p>
         <div id="rPhotos"></div>
+        <p id="rMeta" class="hint memo-only"></p>
       </article>
 
       <form id="editor" hidden>
@@ -104,6 +110,16 @@
   <label class="check"><input type="checkbox" id="qPhoto"> 사진 있는 일기만</label>
   <p id="qInfo" class="hint" role="status"></p>
   <ul id="results"></ul>
+</dialog>
+
+<dialog id="toDiary" aria-label="메모를 일기로 옮기기">
+  <h2>일기로 옮기기</h2>
+  <label>날짜 <input type="date" id="toDiaryDate"></label>
+  <p class="hint">그날 일기가 이미 있으면 그 아래에 이어 붙여요. 사진도 함께 옮겨요.</p>
+  <div class="row">
+    <button id="toDiaryOk" class="primary">옮기기</button>
+    <button id="toDiaryCancel">취소</button>
+  </div>
 </dialog>
 
 <dialog id="viewer"><img id="viewerImg" alt="첨부 사진"></dialog>

@@ -5,6 +5,7 @@ const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())
 let selected = key(new Date());
 const extraMonths = new Set();   // 연월 선택으로 추가한 달
 let draft = null;      // 편집 중인 내용
+let memoId = null;     // 오른쪽에 열린 메모 (없으면 날짜의 일기)
 let busy = false;      // 사진 처리 중
 let syncing = null, again = false;
 let importing = false;  // 백업 가져오는 중에는 동기화를 미룸
@@ -89,10 +90,12 @@ async function renderCalendar() {
   }), { root: grid, rootMargin: '300px' });
   grid.querySelectorAll('[data-photo]').forEach(b => watcher.observe(b));
   if (view === 'list') await renderList();
+  else if (view === 'memo') await renderMemos();
 }
 
 // 목록 보기: 최근 일기부터, 달마다 제목줄. 기기마다 마지막으로 고른 보기를 기억
-let view = localStorage.getItem('view') === 'list' ? 'list' : 'calendar';
+let view = ['list', 'memo'].includes(localStorage.getItem('view')) ? localStorage.getItem('view') : 'calendar';
+const dayView = () => localStorage.getItem('dayView') === 'list' ? 'list' : 'calendar';  // 메모에서 일기로 돌아갈 보기
 let listWatcher;
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -158,14 +161,23 @@ async function renderList() {
 
 function applyView() {
   document.body.classList.toggle('listview', view === 'list');
+  document.body.classList.toggle('memoview', view === 'memo');
   $('viewCal').setAttribute('aria-pressed', view === 'calendar');
   $('viewList').setAttribute('aria-pressed', view === 'list');
+  $('viewMemo').setAttribute('aria-pressed', view === 'memo');
 }
 
 async function setView(v) {
+  if (v !== 'memo' && memoId) {  // 메모를 보다가 일기 보기로 가면 오른쪽도 그날 일기로
+    if (!leaveOk()) return;
+    draft = null; memoId = null;
+    renderPanel();
+  }
   view = v;
   localStorage.setItem('view', v);
+  if (v !== 'memo') localStorage.setItem('dayView', v);
   applyView();
+  if (v === 'memo') return renderMemos();
   const k = $('monthPick').value || selected.slice(0, 7);
   if (v === 'list') await renderList();
   await showMonth(k);
@@ -173,6 +185,7 @@ async function setView(v) {
 }
 $('viewCal').onclick = () => setView('calendar');
 $('viewList').onclick = () => setView('list');
+$('viewMemo').onclick = () => setView('memo');
 $('list').onscroll = () => {
   const box = $('list');
   const item = [...box.querySelectorAll('.litem')].find(b => b.offsetTop + b.offsetHeight > box.scrollTop + 30);
@@ -199,6 +212,11 @@ async function showMonth(k) {
 const narrow = () => matchMedia('(max-width: 799px)').matches;
 
 async function select(date) {
+  if (memoId) {  // 메모를 보고 있었으면 일기로 돌아옴
+    if (!leaveOk()) return;
+    draft = null; memoId = null;
+    $('memoList').querySelector('.selected')?.classList.remove('selected');
+  }
   if (date !== selected) {
     if (!leaveOk()) return;
     draft = null;
@@ -232,10 +250,10 @@ async function moveDay(step) {
 let swipe = null;
 $('panel').addEventListener('touchstart', e => {
   const t = e.touches[0];
-  swipe = e.touches.length === 1 && !draft ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  swipe = e.touches.length === 1 && !draft && !memoId ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
 }, { passive: true });
 $('panel').addEventListener('touchend', e => {
-  if (!swipe || draft) return;
+  if (!swipe || draft || memoId) return;
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
   const quick = Date.now() - swipe.at < 700;
   swipe = null;
@@ -349,6 +367,9 @@ $('agendaMore').onclick = () => { agendaOpen = !agendaOpen; renderAgenda(); };
 let renderSeq = 0;
 async function renderPanel() {
   const seq = ++renderSeq;
+  document.body.classList.toggle('memo-mode', !!memoId);
+  if (memoId) return renderMemoPanel(seq);
+  $('eText').placeholder = '오늘 하루는 어땠나요?';
   renderAgenda();
   const entry = await DB.get('entries', selected);
   if (seq !== renderSeq) return;
@@ -381,7 +402,7 @@ async function renderPast(seq) {
     const go = document.createElement('button'); go.type = 'button'; go.className = 'past-date';
     go.textContent = `${year - y}년 전 · ` + new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' });
     go.title = '이 날로 가기';
-    go.onclick = async () => { if (!leaveOk()) return; draft = null; await showMonth(e.date.slice(0, 7)); await select(e.date); };
+    go.onclick = () => goDate(e.date);
     item.append(go);
     if (e.title) { const t = document.createElement('h4'); t.textContent = e.title; item.append(t); }
     const text = document.createElement('p'); text.className = 'past-text'; text.textContent = e.text;
@@ -453,6 +474,7 @@ $('photoInput').onchange = async ev => {
 $('editor').onsubmit = async ev => {
   ev.preventDefault();
   if (busy || !draft) return;
+  if (draft.memo) return saveMemo();
   let entry = { date: draft.date, title: $('eTitle').value.trim(), text: $('eText').value,
     photos: draft.photos, deleted: false, updatedAt: Date.now() };
   if (!entry.title && !entry.text.trim() && !entry.photos.length) return alert('내용을 입력해 주세요.');
@@ -471,14 +493,217 @@ $('editor').onsubmit = async ev => {
 };
 
 $('writeBtn').onclick = startEdit;
-$('editBtn').onclick = startEdit;
-$('cancelBtn').onclick = () => { if (leaveOk()) { draft = null; renderPanel(); } };
+$('editBtn').onclick = () => memoId ? startMemoEdit(memoId) : startEdit();
+$('cancelBtn').onclick = () => {
+  if (!leaveOk()) return;
+  const wasNew = draft?.memo && draft.isNew;
+  draft = null;
+  if (wasNew) return closeMemo();  // 새 메모를 쓰다 취소하면 메모를 닫음
+  renderPanel();
+};
 $('deleteBtn').onclick = async () => {
+  if (memoId) return deleteMemo();
   if (!confirm('이 날의 일기를 삭제할까요? 되돌릴 수 없어요.')) return;
   const prev = await DB.get('entries', selected);
   await DB.put('entries', { date: selected, title: '', text: '', photos: [], deleted: true,
     updatedAt: Date.now(), hash: prev?.hash, dirty: true });
   await renderCalendar(); await renderPanel();
+  sync();
+};
+
+// ───── 메모: 날짜와 상관없이 적어 두는 글 (여행 계획, 할 일 등) ─────
+const dayText = ms => new Date(ms).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
+let memoWatcher;
+
+// 일기 날짜로 이동 (메모 보기였으면 달력·목록 보기로 돌아감)
+async function goDate(date) {
+  if (!leaveOk()) return;
+  draft = null;
+  if (view === 'memo') await setView(dayView());
+  await showMonth(date.slice(0, 7));
+  await select(date);
+}
+
+function memoItem(m) {
+  const b = document.createElement('button');
+  b.className = 'litem mitem' + (m.id === memoId ? ' selected' : '');
+  b.dataset.memo = m.id;
+  if (m.photos[0]) b.dataset.photo = m.photos[0];
+  const lines = m.text.trim().split('\n');
+  const body = document.createElement('span'); body.className = 'lbody';
+  const title = document.createElement('strong'); title.className = 'ltitle';
+  title.textContent = m.title || lines.shift() || (m.photos.length ? '사진' : '(빈 메모)');
+  if (m.pinned) title.dataset.pin = '📌 ';
+  const snip = document.createElement('span'); snip.className = 'lsnip';
+  snip.textContent = (m.title ? m.text : lines.join(' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
+  const meta = document.createElement('span'); meta.className = 'mmeta';
+  meta.textContent = dayText(m.updatedAt) + ' 고침';
+  body.append(title, snip, meta);
+  b.append(body);
+  b.onclick = () => openMemo(m.id);
+  return b;
+}
+
+// 고정한 메모를 맨 위에, 나머지는 최근에 고친 순서로
+async function renderMemos() {
+  const box = $('memoList');
+  const memos = (await DB.all('memos')).filter(m => !m.deleted).sort((a, b) => b.updatedAt - a.updatedAt);
+  const pinned = memos.filter(m => m.pinned), rest = memos.filter(m => !m.pinned);
+  const header = text => { const h = document.createElement('h4'); h.className = 'lmonth'; h.textContent = text; return h; };
+  const nodes = [];
+  if (pinned.length) {
+    nodes.push(header('📌 고정'), ...pinned.map(memoItem));
+    if (rest.length) nodes.push(header('메모'));
+  }
+  nodes.push(...rest.map(memoItem));
+  if (!memos.length) {
+    const p = document.createElement('p'); p.className = 'hint lempty';
+    p.textContent = '아직 메모가 없어요. ＋ 새 메모로 여행 계획이나 할 일을 적어 두세요.';
+    nodes.push(p);
+  }
+  const top = box.scrollTop;
+  memoWatcher?.disconnect();
+  box.replaceChildren(...nodes);
+  box.scrollTop = top;
+  memoWatcher = new IntersectionObserver(list => list.forEach(x => {
+    if (x.isIntersecting) { memoWatcher.unobserve(x.target); addListThumb(x.target); }
+  }), { root: box, rootMargin: '300px' });
+  box.querySelectorAll('[data-photo]').forEach(b => memoWatcher.observe(b));
+}
+
+function showPanel() {  // 폰에서는 오른쪽 화면을 전체로 열기
+  if (narrow() && !document.body.classList.contains('open')) {
+    document.body.classList.add('open');
+    history.pushState({ panel: true }, '');
+  }
+}
+
+async function openMemo(id) {
+  if (id === memoId && draft) return;  // 고치는 중인 메모를 다시 누른 경우
+  if (!leaveOk()) return;
+  draft = null;
+  memoId = id;
+  $('memoList').querySelectorAll('.selected').forEach(x => x.classList.remove('selected'));
+  $('memoList').querySelector(`[data-memo="${id}"]`)?.classList.add('selected');
+  showPanel();
+  await renderPanel();
+  document.querySelector('.content').scrollTop = 0;
+}
+
+function closeMemo() {
+  memoId = null;
+  $('memoList').querySelectorAll('.selected').forEach(x => x.classList.remove('selected'));
+  if (narrow() && document.body.classList.contains('open')) history.back();
+  else renderPanel();
+}
+
+async function startMemoEdit(id, isNew = false) {
+  const m = isNew ? null : await DB.get('memos', id);
+  if (id !== memoId) return;
+  const live = m && !m.deleted ? m : { title: '', text: '', photos: [] };
+  draft = { memo: true, id, isNew: !m || !!m.deleted, photos: [...live.photos], origTitle: live.title,
+    origText: live.text, baseUpdatedAt: m?.updatedAt ?? null, changed: false };
+  $('eTitle').value = live.title;
+  $('eText').value = live.text;
+  $('ePhotos').replaceChildren();
+  await renderPanel();
+  (draft.isNew ? $('eTitle') : $('eText')).focus();
+}
+
+$('newMemo').onclick = async () => {
+  if (!leaveOk()) return;
+  draft = null;
+  memoId = crypto.randomUUID();
+  $('memoList').querySelectorAll('.selected').forEach(x => x.classList.remove('selected'));
+  showPanel();
+  await startMemoEdit(memoId, true);
+};
+
+async function renderMemoPanel(seq) {
+  const m = await DB.get('memos', memoId);
+  if (seq !== renderSeq) return;
+  const exists = m && !m.deleted;
+  if (!exists && !draft) { memoId = null; return renderPanel(); }  // 다른 기기에서 지운 경우
+  $('dateTitle').textContent = draft ? (draft.isNew ? '새 메모' : '메모 고치기') : '메모';
+  $('eText').placeholder = '여행 계획, 할 일, 적어 두고 싶은 것…';
+  $('empty').hidden = true;
+  $('reader').hidden = !!draft;
+  $('readActions').hidden = !!draft;
+  $('editor').hidden = !draft;
+  if (draft) return renderDraftPhotos();
+  $('pinBtn').textContent = m.pinned ? '고정 해제' : '📌 고정';
+  $('rTitle').textContent = m.title;
+  $('rText').textContent = m.text;
+  $('rMeta').textContent = `만든 날 ${dayText(m.createdAt || m.updatedAt)} · 고친 날 ${dayText(m.updatedAt)}`;
+  const nodes = await Promise.all(m.photos.map(id => photoNode(id)));
+  if (seq === renderSeq) $('rPhotos').replaceChildren(...nodes);
+}
+
+async function saveMemo() {
+  const d = draft;
+  let memo = { id: d.id, title: $('eTitle').value.trim(), text: $('eText').value, photos: d.photos,
+    deleted: false, updatedAt: Date.now() };
+  if (!memo.title && !memo.text.trim() && !memo.photos.length) return alert('내용을 입력해 주세요.');
+  try {
+    const prev = await DB.get('memos', d.id);
+    const live = prev && !prev.deleted;
+    memo.pinned = !!(live && prev.pinned);
+    memo.createdAt = (live && prev.createdAt) || Date.now();
+    // 고치는 사이 동기화로 내용이 바뀌었으면 합쳐서 보존
+    if (live && prev.updatedAt !== d.baseUpdatedAt) memo = { ...Sync.merge(memo, prev), updatedAt: Date.now() };
+    await DB.put('memos', { ...memo, hash: prev?.hash, dirty: true });
+  } catch (e) {
+    return alert('저장하지 못했어요. 기기 저장 공간을 확인해 주세요.\n' + e.message);
+  }
+  draft = null;
+  navigator.storage?.persist?.();
+  await renderMemos(); await renderPanel();
+  sync();
+}
+
+async function deleteMemo() {
+  if (!confirm('이 메모를 삭제할까요? 되돌릴 수 없어요.')) return;
+  const prev = await DB.get('memos', memoId);
+  await DB.put('memos', { id: memoId, title: '', text: '', photos: [], pinned: false, deleted: true,
+    updatedAt: Date.now(), hash: prev?.hash, dirty: true });
+  await renderMemos();
+  closeMemo();
+  sync();
+}
+
+$('pinBtn').onclick = async () => {
+  const m = await DB.get('memos', memoId);
+  if (!m || m.deleted) return;
+  await DB.put('memos', { ...m, pinned: !m.pinned, updatedAt: Date.now(), dirty: true });
+  await renderMemos(); await renderPanel();
+  sync();
+};
+
+// 메모를 고른 날짜의 일기로 옮기기 (그날 일기가 있으면 아래에 이어 붙임)
+$('toDiaryBtn').onclick = () => { $('toDiaryDate').value = key(new Date()); $('toDiary').showModal(); };
+$('toDiaryCancel').onclick = () => $('toDiary').close();
+$('toDiaryOk').onclick = async () => {
+  const date = $('toDiaryDate').value;
+  if (!date) return alert('날짜를 골라 주세요.');
+  const m = await DB.get('memos', memoId);
+  $('toDiary').close();
+  if (!m || m.deleted) return;
+  const prev = await DB.get('entries', date);
+  const has = prev && !prev.deleted;
+  const memoPart = (has && m.title && m.title !== prev.title ? m.title + '\n' : '') + m.text;
+  const entry = has
+    ? { date, title: prev.title || m.title, text: prev.text + '\n\n----- 메모에서 옮김 -----\n' + memoPart,
+        photos: [...new Set([...prev.photos, ...m.photos])] }
+    : { date, title: m.title, text: m.text, photos: [...m.photos] };
+  await DB.put('entries', { ...entry, deleted: false, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
+  if (confirm('일기에 옮겼어요. 이 메모는 지울까요?\n(취소를 누르면 메모도 그대로 남아요)')) {
+    // 사진은 일기에서 계속 쓰므로 메모만 지움
+    await DB.put('memos', { id: m.id, title: '', text: '', photos: [], pinned: false, deleted: true,
+      updatedAt: Date.now(), hash: m.hash, dirty: true });
+  }
+  memoId = null;
+  await renderCalendar();
+  await goDate(date);
   sync();
 };
 
@@ -563,12 +788,15 @@ function snippet(text, re) {
 }
 
 function resultNode(e, re) {
-  const [y, m, d] = e.date.split('-').map(Number);
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'result';
   const date = document.createElement('span'); date.className = 'rdate';
-  date.textContent = new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
-    + (e.photos.length ? ` · 사진 ${e.photos.length}` : '');
+  if (e.memo) date.textContent = (e.pinned ? '📌 ' : '') + '메모 · ' + dayText(e.updatedAt) + ' 수정';
+  else {
+    const [y, m, d] = e.date.split('-').map(Number);
+    date.textContent = new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
+  }
+  date.textContent += e.photos.length ? ` · 사진 ${e.photos.length}` : '';
   b.append(date);
   if (e.title) { const t = document.createElement('strong'); t.append(...(re ? highlight(e.title, re) : [e.title])); b.append(t); }
   const s = document.createElement('span'); s.className = 'snip';
@@ -579,8 +807,8 @@ function resultNode(e, re) {
     if (!leaveOk()) return;
     draft = null;
     $('search').close();
-    await showMonth(e.date.slice(0, 7));
-    await select(e.date);
+    if (e.memo) { if (view !== 'memo') await setView('memo'); await openMemo(e.id); }
+    else await goDate(e.date);
   };
   const li = document.createElement('li'); li.append(b);
   return li;
@@ -591,13 +819,14 @@ async function runSearch() {
   const words = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const photoOnly = $('qPhoto').checked;
   if (!words.length && !photoOnly) { $('qInfo').textContent = ''; $('results').replaceChildren(); return; }
-  const all = await DB.all('entries');
+  // 메모를 먼저(최근 고친 순), 그다음 일기(최근 날짜 순)
+  const memos = (await DB.all('memos')).map(m => ({ ...m, memo: true })).sort((a, b) => b.updatedAt - a.updatedAt);
+  const entries = (await DB.all('entries')).sort((a, b) => b.date.localeCompare(a.date));
   if (seq !== searchSeq) return;
-  const hits = all.filter(e => !e.deleted && (!photoOnly || e.photos.length) &&
-    words.every(w => (e.title + '\n' + e.text).toLowerCase().includes(w)))
-    .sort((a, b) => b.date.localeCompare(a.date));
+  const hits = [...memos, ...entries].filter(e => !e.deleted && (!photoOnly || e.photos.length) &&
+    words.every(w => (e.title + '\n' + e.text).toLowerCase().includes(w)));
   const re = words.length ? new RegExp(`(${words.map(escapeRe).join('|')})`, 'gi') : null;
-  $('qInfo').textContent = !hits.length ? '찾는 일기가 없어요.'
+  $('qInfo').textContent = !hits.length ? '찾는 일기나 메모가 없어요.'
     : `${hits.length}건` + (hits.length > SEARCH_LIMIT ? ` (최근 ${SEARCH_LIMIT}건만 보여요)` : '');
   $('results').replaceChildren(...hits.slice(0, SEARCH_LIMIT).map(e => resultNode(e, re)));
   $('results').scrollTop = 0;
@@ -616,14 +845,15 @@ const toDataUrl = blob => new Promise(ok => { const r = new FileReader(); r.onlo
 
 $('exportBtn').onclick = async () => {
   const entries = (await DB.all('entries')).filter(e => !e.deleted);
+  const memos = (await DB.all('memos')).filter(e => !e.deleted);
   const photos = {};
   let missing = 0;
-  for (const id of new Set(entries.flatMap(e => e.photos))) {
+  for (const id of new Set([...entries, ...memos].flatMap(e => e.photos))) {
     const blob = await Sync.photo(id).catch(() => null);
     if (blob) photos[id] = await toDataUrl(blob); else missing++;
   }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ entries, photos })], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ entries, memos, photos })], { type: 'application/json' }));
   a.download = `diary-backup-${key(new Date())}.json`;
   a.click();
   if (missing) alert(`사진 ${missing}장은 이 기기에 없어 백업에서 빠졌어요. 구글에 연결한 뒤 다시 내보내 주세요.`);
@@ -641,7 +871,15 @@ async function importFile(file) {
     const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
     await DB.put('entries', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
   }
-  return data.entries.length;
+  const memos = data.memos || [];  // 예전 백업 파일에는 메모가 없음
+  for (const m of memos) {
+    const prev = await DB.get('memos', m.id);
+    const incoming = { id: m.id, title: m.title, text: m.text, photos: m.photos, pinned: !!m.pinned,
+      createdAt: m.createdAt, deleted: false, updatedAt: m.updatedAt };
+    const merged = prev && !prev.deleted ? Sync.merge(prev, incoming) : incoming;
+    await DB.put('memos', { ...merged, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
+  }
+  return { entries: data.entries.length, memos: memos.length };
 }
 
 // 여러 백업 파일을 골라도 한 개씩 차례로 읽음 (큰 파일을 한꺼번에 메모리에 올리지 않도록)
@@ -651,17 +889,17 @@ $('importInput').onchange = async ev => {
   if (!files.length) return;
   importing = true;
   $('settings').close();
-  let count = 0;
+  let count = 0, memoCount = 0;
   const failed = [];
   for (const [i, file] of files.entries()) {
     setStatus(`가져오는 중 ${i + 1}/${files.length}: ${file.name}`);
-    try { count += await importFile(file); }
+    try { const n = await importFile(file); count += n.entries; memoCount += n.memos; }
     catch (e) { failed.push(`${file.name} (${e.message})`); }
   }
   importing = false;
   navigator.storage?.persist?.();
   await renderCalendar(); await renderPanel();
-  alert(`일기 ${count}건을 가져왔어요.` + (failed.length ? `\n\n읽지 못한 파일:\n${failed.join('\n')}` : ''));
+  alert(`일기 ${count}건` + (memoCount ? `, 메모 ${memoCount}건` : '') + `을 가져왔어요.` + (failed.length ? `\n\n읽지 못한 파일:\n${failed.join('\n')}` : ''));
   sync();
 };
 

@@ -78,10 +78,12 @@ const Sync = (() => {
 
   const download = id => call(`${API}/${id}?alt=media`);
   const remove = id => call(`${API}/${id}`, { method: 'DELETE' });
-  const content = e => ({ date: e.date, title: e.title, text: e.text, photos: e.photos, deleted: !!e.deleted, updatedAt: e.updatedAt });
-  const same = (a, b) => a.deleted === b.deleted && a.title === b.title && a.text === b.text && a.photos.join() === b.photos.join();
+  // 저장·비교할 내용 (기기 전용 표시 hash·dirty만 빼고 그대로 둠. 나중에 칸이 늘어도 잃지 않도록)
+  const content = ({ hash, dirty, ...e }) => ({ ...e, deleted: !!e.deleted });
+  const same = (a, b) => a.deleted === b.deleted && a.title === b.title && a.text === b.text
+    && a.photos.join() === b.photos.join() && !!a.pinned === !!b.pinned;
 
-  // 두 기기에서 같은 날짜를 고쳤을 때: 어느 쪽 글도 버리지 않고 합칩니다.
+  // 두 기기에서 같은 일기(또는 메모)를 고쳤을 때: 어느 쪽 글도 버리지 않고 합칩니다.
   function merge(a, b) {
     if (a.deleted) return b;
     if (b.deleted) return a;
@@ -89,41 +91,37 @@ const Sync = (() => {
     const text = a.text === b.text || a.text.includes(b.text) ? a.text
       : b.text.includes(a.text) ? b.text : a.text + CONFLICT + b.text;
     const title = [...new Set([a.title, b.title].filter(Boolean))].join(' / ');
-    return { date: a.date, title, text, deleted: false,
+    const pinned = 'pinned' in a || 'pinned' in b ? { pinned: !!(a.pinned || b.pinned) } : {};
+    return { ...b, ...a, title, text, deleted: false, ...pinned,
       photos: [...new Set([...a.photos, ...b.photos])], updatedAt: Math.max(a.updatedAt, b.updatedAt) };
   }
 
-  // progress: 진행 상황 문구를 받는 함수 (상태 줄에 표시)
-  async function syncAll(progress = () => {}) {
-    const pct = (i, n) => `${i}/${n} (${Math.floor(i / n * 100)}%)`;
-    progress('드라이브 목록 확인 중…');
-    const files = await list();
-    const byName = new Map();
-    for (const f of files) byName.set(f.name, [...(byName.get(f.name) || []), f]);
+  // 드라이브에 저장하는 종류: 일기는 날짜별 entry-날짜.json, 메모는 memo-번호.json
+  const KINDS = [
+    { store: 'entries', key: 'date', prefix: 'entry-', pattern: /^entry-(\d{4}-\d{2}-\d{2})\.json$/, label: '일기' },
+    { store: 'memos', key: 'id', prefix: 'memo-', pattern: /^memo-([\w-]+)\.json$/, label: '메모' },
+  ];
 
-    // 1) 새 사진 올리기 (일기보다 먼저 올려야 다른 기기에서 빈칸이 안 생깁니다)
-    const used = new Set((await DB.all('entries')).filter(e => !e.deleted).flatMap(e => e.photos));
-    const newPhotos = (await DB.all('photos')).filter(p => used.has(p.id) && !byName.has(`photo-${p.id}.jpg`));
-    for (const [i, p] of newPhotos.entries()) {
-      progress('사진 올리는 중 ' + pct(i, newPhotos.length));
-      const name = `photo-${p.id}.jpg`;
-      byName.set(name, [await upload(name, p.blob)]);
-    }
+  // 일기와 메모에 쓰이는 사진 번호 전부
+  async function usedPhotos() {
+    const items = [...await DB.all('entries'), ...await DB.all('memos')];
+    return new Set(items.filter(e => !e.deleted).flatMap(e => e.photos));
+  }
 
-    // 2) 일기 맞추기
-    const local = new Map((await DB.all('entries')).map(e => [e.date, e]));
-    const dates = new Set(local.keys());
+  async function syncKind(kind, byName, progress, pct) {
+    const local = new Map((await DB.all(kind.store)).map(e => [e[kind.key], e]));
+    const keys = new Set(local.keys());
     for (const name of byName.keys()) {
-      const m = name.match(/^entry-(\d{4}-\d{2}-\d{2})\.json$/);
-      if (m) dates.add(m[1]);
+      const m = name.match(kind.pattern);
+      if (m) keys.add(m[1]);
     }
 
     let done = 0;
-    for (const date of dates) {
-      if (done++ % 20 === 0) progress('일기 맞추는 중 ' + pct(done - 1, dates.size));
-      const name = `entry-${date}.json`;
+    for (const k of keys) {
+      if (done++ % 20 === 0) progress(`${kind.label} 맞추는 중 ` + pct(done - 1, keys.size));
+      const name = `${kind.prefix}${k}.json`;
       const [file, ...extra] = (byName.get(name) || []).sort((a, b) => a.id.localeCompare(b.id));
-      const mine = local.get(date);
+      const mine = local.get(k);
       const remoteChanged = file && (!mine || mine.hash !== file.md5Checksum || extra.length);
       if (!remoteChanged && !mine?.dirty && file) continue;
 
@@ -144,19 +142,39 @@ const Sync = (() => {
       for (const f of extra) await remove(f.id);
 
       // 동기화 도중에 사용자가 또 고쳤다면 덮어쓰지 않고 다음 번에 처리
-      const now = await DB.get('entries', date);
+      const now = await DB.get(kind.store, k);
       if ((now?.updatedAt ?? null) !== (mine?.updatedAt ?? null)) {
         // 방금 올린 것이 내 이전 내용 그대로라면, 올린 사실만 기록해 가짜 충돌을 막음
-        if (now && mine && same(result, content(mine))) await DB.put('entries', { ...now, hash });
+        if (now && mine && same(result, content(mine))) await DB.put(kind.store, { ...now, hash });
         continue;
       }
-      await DB.put('entries', { ...result, hash, dirty: false });
+      await DB.put(kind.store, { ...result, hash, dirty: false });
+    }
+  }
+
+  // progress: 진행 상황 문구를 받는 함수 (상태 줄에 표시)
+  async function syncAll(progress = () => {}) {
+    const pct = (i, n) => `${i}/${n} (${Math.floor(i / n * 100)}%)`;
+    progress('드라이브 목록 확인 중…');
+    const files = await list();
+    const byName = new Map();
+    for (const f of files) byName.set(f.name, [...(byName.get(f.name) || []), f]);
+
+    // 1) 새 사진 올리기 (일기·메모보다 먼저 올려야 다른 기기에서 빈칸이 안 생깁니다)
+    const used = await usedPhotos();
+    const newPhotos = (await DB.all('photos')).filter(p => used.has(p.id) && !byName.has(`photo-${p.id}.jpg`));
+    for (const [i, p] of newPhotos.entries()) {
+      progress('사진 올리는 중 ' + pct(i, newPhotos.length));
+      const name = `photo-${p.id}.jpg`;
+      byName.set(name, [await upload(name, p.blob)]);
     }
 
-    // 3) 어느 일기에도 쓰이지 않는 오래된 사진 정리
+    // 2) 일기와 메모 맞추기
+    for (const kind of KINDS) await syncKind(kind, byName, progress, pct);
+
+    // 3) 어느 일기·메모에도 쓰이지 않는 오래된 사진 정리
     progress('마무리 중…');
-    const entries = await DB.all('entries');
-    const keep = new Set(entries.filter(e => !e.deleted).flatMap(e => e.photos));
+    const keep = await usedPhotos();
     for (const [name, group] of byName) {
       const m = name.match(/^photo-(.+)\.jpg$/);
       if (!m || keep.has(m[1])) continue;
