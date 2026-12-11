@@ -159,3 +159,7 @@ body.memo-mode #agenda, body.memo-mode #past, body.memo-mode #empty{display:none
 .files .fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .files .fsize{color:var(--sub);font-size:.8rem;flex:none}
 .files .fdel{width:42px;flex:none;padding:0}
+/* 태블릿(손가락으로 쓰는 넓은 화면): 일기 본문만 한 단계(1pt) 크게 */
+@media (pointer:coarse) and (min-width:600px){
+  #rText,#eText,.past-text{font-size:10pt}
+}
