@@ -192,4 +192,3 @@ body.home-mode .content > :not(#home), body.home-mode #readActions{display:none!
 .card.photo-card > span,.card.photo-card > strong{z-index:2;text-shadow:0 1px 3px #000}
 .card.photo-card .csnip{-webkit-line-clamp:2;color:#eee}
 .card.photo-card .cago{color:#fff}
-#homeMore{display:flex;margin:16px auto 0}

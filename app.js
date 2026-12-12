@@ -609,15 +609,12 @@ $('deleteBtn').onclick = async () => {
 };
 
 // ───── 대시보드: PC는 시작 화면, 폰·태블릿은 맨 위 제목을 누르면 열림 ─────
-const HOME_STEP = 12;
-let homeCount = HOME_STEP;
-
 function cardNode(e, ago) {
   const [y, m, d] = e.date.split('-').map(Number);
   const b = document.createElement('button'); b.type = 'button'; b.className = 'card';
   const add = (tag, cls, text) => { const x = document.createElement(tag); x.className = cls; x.textContent = text; b.append(x); };
   add('span', 'cdate', new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }));
-  if (ago) add('span', 'cago', ago);
+  add('span', 'cago', ago);
   if (e.title) add('strong', 'ctitle', e.title);
   const text = e.text.replace(/\s+/g, ' ').trim().slice(0, 150);
   if (text) add('span', 'csnip', text);
@@ -640,17 +637,13 @@ async function renderHome(seq) {
   $('homeSub').textContent = entries.length
     ? `올해 ${thisYear}개 · 첫 일기 ${entries[entries.length - 1].date.replaceAll('-', '. ')}` : '아직 쓴 일기가 없어요.';
   const past = entries.filter(e => e.date < today && e.date.slice(5) === today.slice(5));
-  $('homePastBox').hidden = !past.length;
+  $('homeNone').hidden = !!past.length;
   $('homePast').replaceChildren(...past.map(e => cardNode(e, `${year - Number(e.date.slice(0, 4))}년 전`)));
-  const recent = entries.filter(e => e.date <= today);
-  $('homeRecent').replaceChildren(...recent.slice(0, homeCount).map(e => cardNode(e)));
-  $('homeMore').hidden = recent.length <= homeCount;
 }
-$('homeMore').onclick = () => { homeCount += HOME_STEP; renderPanel(); };
 
 $('homeBtn').onclick = async () => {
   if (!leaveOk()) return;
-  draft = null; memoId = null; home = true; homeCount = HOME_STEP;
+  draft = null; memoId = null; home = true;
   $('memoList').querySelector('.selected')?.classList.remove('selected');
   showPanel();
   await renderPanel();
