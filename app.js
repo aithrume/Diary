@@ -6,6 +6,7 @@ let selected = key(new Date());
 const extraMonths = new Set();   // 연월 선택으로 추가한 달
 let draft = null;      // 편집 중인 내용
 let memoId = null;     // 오른쪽에 열린 메모 (없으면 날짜의 일기)
+let home = false;      // 오른쪽에 대시보드를 보여주는 중
 let busy = false;      // 사진 처리 중
 let syncing = null, again = false;
 let importing = false;  // 백업 가져오는 중에는 동기화를 미룸
@@ -175,11 +176,13 @@ async function setView(v) {
     draft = null; memoId = null;
     $('memoList').querySelector('.selected')?.classList.remove('selected');
   }
+  const leaveHome = home && v === 'memo';  // 달력 ↔ 목록만 바꿀 때는 대시보드를 그대로 둠
+  if (switching || leaveHome) home = false;
   view = v;
   localStorage.setItem('view', v);
   if (v !== 'memo') localStorage.setItem('dayView', v);
   applyView();
-  if (switching) renderPanel();
+  if (switching || leaveHome) renderPanel();
   if (v === 'memo') return renderMemos();
   const k = $('monthPick').value || selected.slice(0, 7);
   if (v === 'list') await renderList();
@@ -225,6 +228,7 @@ async function select(date) {
     draft = null;
     selected = date;
   }
+  home = false;
   $('grid').querySelector('.selected')?.classList.remove('selected');
   $('grid').querySelector(`[data-date="${date}"]`)?.classList.add('selected');
   $('list').querySelector('.selected')?.classList.remove('selected');
@@ -253,10 +257,10 @@ async function moveDay(step) {
 let swipe = null;
 $('panel').addEventListener('touchstart', e => {
   const t = e.touches[0];
-  swipe = e.touches.length === 1 && !draft && !memoId ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  swipe = e.touches.length === 1 && !draft && !memoId && !home ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
 }, { passive: true });
 $('panel').addEventListener('touchend', e => {
-  if (!swipe || draft || memoId) return;
+  if (!swipe || draft || memoId || home) return;
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
   const quick = Date.now() - swipe.at < 700;
   swipe = null;
@@ -270,6 +274,7 @@ addEventListener('popstate', () => {
   if (!document.body.classList.contains('open')) return;
   if (!leaveOk()) return history.pushState({ panel: true }, '');
   draft = null;
+  home = false;
   document.body.classList.remove('open');
   renderPanel();
 });
@@ -426,9 +431,11 @@ function showText(el, text) {
 
 async function renderPanel() {
   const seq = ++renderSeq;
-  const blank = view === 'memo' && !memoId;  // 메모 보기인데 아직 고른 메모가 없음
+  const blank = view === 'memo' && !memoId && !home;  // 메모 보기인데 아직 고른 메모가 없음
+  document.body.classList.toggle('home-mode', home);
   document.body.classList.toggle('memo-mode', !!memoId);
   document.body.classList.toggle('memo-blank', blank);
+  if (home) return renderHome(seq);
   if (memoId) return renderMemoPanel(seq);
   if (blank) { $('dateTitle').textContent = '메모'; return; }
   $('eText').placeholder = '오늘 하루는 어땠나요?';
@@ -601,6 +608,55 @@ $('deleteBtn').onclick = async () => {
   sync();
 };
 
+// ───── 대시보드: PC는 시작 화면, 폰·태블릿은 맨 위 제목을 누르면 열림 ─────
+const HOME_STEP = 12;
+let homeCount = HOME_STEP;
+
+function cardNode(e, ago) {
+  const [y, m, d] = e.date.split('-').map(Number);
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'card';
+  const add = (tag, cls, text) => { const x = document.createElement(tag); x.className = cls; x.textContent = text; b.append(x); };
+  add('span', 'cdate', new Date(y, m - 1, d).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }));
+  if (ago) add('span', 'cago', ago);
+  if (e.title) add('strong', 'ctitle', e.title);
+  const text = e.text.replace(/\s+/g, ' ').trim().slice(0, 150);
+  if (text) add('span', 'csnip', text);
+  b.onclick = () => goDate(e.date);
+  if (e.photos[0]) thumbUrl(e.photos[0]).then(url => {  // 사진은 준비되는 대로 배경에 넣음
+    if (!url) return;
+    const img = new Image(); img.src = url; img.alt = '';
+    b.classList.add('photo-card'); b.prepend(img);
+  }).catch(() => {});
+  return b;
+}
+
+async function renderHome(seq) {
+  const entries = (await DB.all('entries')).filter(e => !e.deleted).sort((a, b) => b.date.localeCompare(a.date));
+  if (seq !== renderSeq) return;
+  const today = key(new Date()), year = Number(today.slice(0, 4));
+  $('dateTitle').textContent = '대시보드';
+  $('homeTotal').textContent = entries.length.toLocaleString('ko-KR');
+  const thisYear = entries.filter(e => e.date.startsWith(today.slice(0, 4))).length;
+  $('homeSub').textContent = entries.length
+    ? `올해 ${thisYear}개 · 첫 일기 ${entries[entries.length - 1].date.replaceAll('-', '. ')}` : '아직 쓴 일기가 없어요.';
+  const past = entries.filter(e => e.date < today && e.date.slice(5) === today.slice(5));
+  $('homePastBox').hidden = !past.length;
+  $('homePast').replaceChildren(...past.map(e => cardNode(e, `${year - Number(e.date.slice(0, 4))}년 전`)));
+  const recent = entries.filter(e => e.date <= today);
+  $('homeRecent').replaceChildren(...recent.slice(0, homeCount).map(e => cardNode(e)));
+  $('homeMore').hidden = recent.length <= homeCount;
+}
+$('homeMore').onclick = () => { homeCount += HOME_STEP; renderPanel(); };
+
+$('homeBtn').onclick = async () => {
+  if (!leaveOk()) return;
+  draft = null; memoId = null; home = true; homeCount = HOME_STEP;
+  $('memoList').querySelector('.selected')?.classList.remove('selected');
+  showPanel();
+  await renderPanel();
+  document.querySelector('.content').scrollTop = 0;
+};
+
 // ───── 메모: 날짜와 상관없이 적어 두는 글 (여행 계획, 할 일 등) ─────
 const dayText = ms => new Date(ms).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' });
 let memoWatcher;
@@ -672,6 +728,7 @@ async function openMemo(id) {
   if (id === memoId && draft) return;  // 고치는 중인 메모를 다시 누른 경우
   if (!leaveOk()) return;
   draft = null;
+  home = false;
   memoId = id;
   $('memoList').querySelectorAll('.selected').forEach(x => x.classList.remove('selected'));
   $('memoList').querySelector(`[data-memo="${id}"]`)?.classList.add('selected');
@@ -704,6 +761,7 @@ $('memoPickNew').onclick = () => $('newMemo').click();
 $('newMemo').onclick = async () => {
   if (!leaveOk()) return;
   draft = null;
+  home = false;
   memoId = crypto.randomUUID();
   $('memoList').querySelectorAll('.selected').forEach(x => x.classList.remove('selected'));
   showPanel();
@@ -1027,4 +1085,5 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) sync
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (Sync.clientId()) Sync.loadGoogle().catch(() => {});
 applyView();
+home = pcLike() && !narrow();  // PC는 대시보드로 시작
 renderCalendar().then(() => showMonth(selected.slice(0, 7))).then(renderPanel).then(sync);

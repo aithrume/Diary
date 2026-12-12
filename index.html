@@ -15,7 +15,7 @@
 <div id="app">
   <aside>
     <div class="side-top">
-      <h1>Diary of Cielblue</h1>
+      <h1><button id="homeBtn" title="대시보드 보기">Diary of Cielblue</button></h1>
       <button id="syncBtn">구글 연결</button>
       <button id="searchBtn" aria-label="검색" title="검색">🔍</button>
       <button id="menuBtn" aria-label="설정">⚙</button>
@@ -54,6 +54,17 @@
         <ul id="agendaList"></ul>
         <button id="agendaMore" type="button" hidden></button>
         <p id="agendaMsg" hidden></p>
+      </section>
+      <section id="home" aria-label="대시보드">
+        <p class="htotal">전체 일기 <strong id="homeTotal"></strong>개</p>
+        <p id="homeSub" class="hint"></p>
+        <div id="homePastBox">
+          <h3>지난 해 오늘</h3>
+          <div id="homePast" class="cards"></div>
+        </div>
+        <h3>최근 일기</h3>
+        <div id="homeRecent" class="cards"></div>
+        <button id="homeMore">더 보기</button>
       </section>
       <div id="memoPick">
         <p>왼쪽에서 메모를 고르거나 새 메모를 써 보세요.</p>
