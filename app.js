@@ -822,7 +822,7 @@ $('pinBtn').onclick = async () => {
   sync();
 };
 
-// 메모를 고른 날짜의 일기로 옮기기 (그날 일기가 있으면 아래에 이어 붙임)
+// 메모를 고른 날짜의 일기에 넣기. 메모는 그대로 남김 (그날 일기가 있으면 아래에 이어 붙임)
 $('toDiaryBtn').onclick = () => { $('toDiaryDate').value = key(new Date()); $('toDiary').showModal(); };
 $('toDiaryCancel').onclick = () => $('toDiary').close();
 $('toDiaryOk').onclick = async () => {
@@ -841,11 +841,6 @@ $('toDiaryOk').onclick = async () => {
         files: [...new Map([...(prev.files || []), ...(m.files || [])].map(f => [f.id, f])).values()] }
     : { date, title: m.title, text: m.text, photos: [...m.photos], files: [...(m.files || [])] };
   await DB.put('entries', { ...entry, deleted: false, updatedAt: Date.now(), hash: prev?.hash, dirty: true });
-  if (confirm('일기에 옮겼어요. 이 메모는 지울까요?\n(취소를 누르면 메모도 그대로 남아요)')) {
-    // 사진은 일기에서 계속 쓰므로 메모만 지움
-    await DB.put('memos', { id: m.id, title: '', text: '', photos: [], files: [], pinned: false, deleted: true,
-      updatedAt: Date.now(), hash: m.hash, dirty: true });
-  }
   memoId = null;
   await renderCalendar();
   await goDate(date);
